@@ -10,18 +10,18 @@ import { ArrowUpRight } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Workout, stats } from './training';
 import Chart from './Chart';
-export const bg = '#090b0f',
-  panel = '#13161c',
-  muted = '#a0a8b6',
-  blue = '#83acff',
-  edge = '#282c34',
-  green = '#a0e5c9',
-  white = '#f6f7f9',
-  lime = '#e2fc63',
-  primary = '#305ffe';
+import { bg, panel, white, text, edge, muted, blue } from './Palette';
+export * from './Palette';
 export const css = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  card: { padding: 18, backgroundColor: panel, borderRadius: 14, gap: 15 },
+  card: {
+    padding: 18,
+    backgroundColor: panel,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: edge,
+    gap: 16,
+  },
   input: {
     color: white,
     backgroundColor: bg,
@@ -30,7 +30,7 @@ export const css = StyleSheet.create({
     fontSize: 16,
     fontFamily: 'Manrope-Medium',
   },
-  line: { height: 1, backgroundColor: edge },
+  line: { height: StyleSheet.hairlineWidth, backgroundColor: edge },
   grow: { flex: 1 },
   space: {
     flexDirection: 'row',
@@ -41,12 +41,13 @@ export const css = StyleSheet.create({
 export function T({
   children,
   size = 14,
-  c = white,
+  c,
   b = false,
   style,
   lines,
   display = false,
   fixed = false,
+  strong = false,
 }: any) {
   return (
     <Text
@@ -57,17 +58,23 @@ export function T({
       style={[
         {
           fontSize: size,
-          color: c,
+          color: c ?? (b || display ? white : text),
           fontFamily: display
-            ? 'BarlowCondensed-Bold'
+            ? strong
+              ? 'BarlowCondensed-Bold'
+              : 'BarlowCondensed-SemiBold'
             : b
-            ? 'Manrope-ExtraBold'
+            ? size >= 18
+              ? 'Manrope-Bold'
+              : 'Manrope-SemiBold'
             : 'Manrope-Medium',
           includeFontPadding: false,
           letterSpacing: display
-            ? -size * 0.021
+            ? -size * 0.017
             : size >= 18
-            ? -size * 0.038
+            ? -size * 0.034
+            : size > 12
+            ? -0.16
             : 0,
           fontVariant: ['tabular-nums'],
         },
@@ -79,7 +86,7 @@ export function T({
   );
 }
 export const label = (s: string, c = muted) => (
-  <T size={10.5} b c={c} style={{ letterSpacing: 1.45 }}>
+  <T size={11} b c={c} style={{ letterSpacing: 1.05 }}>
     {s.toUpperCase()}
   </T>
 );
@@ -87,17 +94,17 @@ export const mark =
   'M44 3H20Q14 3 11 8L3 22Q-1 30 8 30H31L36 22H14L20 11H39Z M23 14H36L33 19H20Z';
 export function Logo() {
   return (
-    <View accessible accessibilityLabel="Crank" style={{ ...css.row, gap: 5 }}>
-      <Svg width={36} height={28} viewBox="0 0 45 33">
-        <Path d={mark} fill="#5481ff" />
+    <View accessible accessibilityLabel="Crank" style={{ ...css.row, gap: 4 }}>
+      <Svg width={30} height={24} viewBox="0 0 45 33">
+        <Path d={mark} fill={blue} />
       </Svg>
       <Text
         style={{
           fontFamily: 'BarlowCondensed-BlackItalic',
-          fontSize: 29,
+          fontSize: 25,
           color: white,
           includeFontPadding: false,
-          letterSpacing: -0.7,
+          letterSpacing: -0.38,
           paddingRight: 5,
         }}
       >
@@ -161,51 +168,86 @@ export function Poster({
   const title = split[0];
   const extra = split.slice(1).join(' · ');
   const chip = extra || zone;
-  const typeSize = large || detail ? (title.length > 10 ? 41 : 46) : 38;
+  // Measure the poster itself: a tablet sidebar can be narrower than a phone.
+  const [cardWidth, setCardWidth] = React.useState(360);
+  const compact = cardWidth < 326;
+  const typeSize = Math.min(
+    large || detail ? (title.length > 10 ? 41 : 46) : 38,
+    Math.round(cardWidth * 0.109),
+  );
+
   const picture = (
     <ImageBackground
+      onLayout={({ nativeEvent }) =>
+        setCardWidth(Math.floor(nativeEvent.layout.width))
+      }
       source={image}
       resizeMode="stretch"
       style={{
         minHeight: detail ? 192 : large ? 207 : 179,
-        padding: 19,
+        padding: compact ? 16 : 20,
         justifyContent: 'space-between',
         gap: 17,
       }}
-      imageStyle={{ borderRadius: 15 }}
+      imageStyle={{ borderRadius: 16 }}
     >
-      <View style={{ gap: 4, width: '65%' }}>
+      <View style={{ gap: 6 }}>
         <View style={{ ...css.row, gap: 6 }}>
-          <View style={{ width: 13, height: 2, backgroundColor: color }} />
+          <View style={{ width: 14, height: 1.5, backgroundColor: color }} />
           {label(chip, color)}
         </View>
         <T
           display
           size={typeSize}
-          lines={title.length < 15 ? 1 : 2}
-          style={{ lineHeight: typeSize + 5 }}
+          lines={2}
+          style={{
+            maxWidth: '68%',
+            lineHeight: typeSize + 3,
+            letterSpacing: -0.45,
+          }}
         >
           {title.toUpperCase()}
         </T>
-        <T size={13} c="#d6dbe4" b>
-          {duration(m.seconds)} · {m.tss} TSS · {m.intensity.toFixed(2)} IF
-        </T>
+        <View style={{ ...css.row, gap: compact ? 6 : 9 }}>
+          {[
+            duration(m.seconds),
+            m.tss + ' TSS',
+            m.intensity.toFixed(2) + ' IF',
+          ].map((metric, i) => (
+            <React.Fragment key={i}>
+              {i > 0 && (
+                <View
+                  style={{ width: 1, height: 10, backgroundColor: '#ffffff40' }}
+                />
+              )}
+              <T
+                size={compact ? 12 : 12.5}
+                c="#e0e4eb"
+                b
+                lines={1}
+                style={{ letterSpacing: 0.08, flexShrink: 1 }}
+              >
+                {metric}
+              </T>
+            </React.Fragment>
+          ))}
+        </View>
       </View>
       {!detail && (
         <View style={css.space}>
-          <View style={{ width: '47%' }}>
-            <Chart mini w={w} f={f} accent={color} height={large ? 42 : 31} />
+          <View style={{ width: '46%' }}>
+            <Chart mini w={w} f={f} accent={color} height={large ? 38 : 30} />
           </View>
           <View
             style={{
               padding: 7,
               borderRadius: 40,
-              backgroundColor: '#080b14aa',
+              backgroundColor: '#0d141c90',
               borderWidth: 1,
-              borderColor: '#ffffff55',
+              borderColor: '#ffffff45',
             }}
           >
-            <ArrowUpRight size={17} color={white} />
+            <ArrowUpRight size={16} strokeWidth={1.7} color={white} />
           </View>
         </View>
       )}
@@ -217,9 +259,10 @@ export function Poster({
       disabled={!on}
       onPress={on}
       style={({ pressed }) => ({
-        opacity: pressed ? 0.8 : 1,
+        opacity: pressed ? 0.87 : 1,
+        transform: [{ scale: pressed ? 0.989 : 1 }],
         overflow: 'hidden',
-        borderRadius: 15,
+        borderRadius: 16,
         backgroundColor: panel,
         borderWidth: StyleSheet.hairlineWidth,
         borderColor: '#ffffff2a',

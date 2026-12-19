@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
+  StyleSheet,
   Text,
   TextInput,
   ScrollView,
@@ -16,7 +17,11 @@ import {
   RefreshControl,
   Switch,
 } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import {
+  SafeAreaProvider,
+  SafeAreaView,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import Store from '@react-native-async-storage/async-storage';
 import * as Keychain from 'react-native-keychain';
 import {
@@ -46,7 +51,11 @@ import {
   green,
   white,
   lime,
-  primary as cobalt,
+  primary as accent,
+  ink,
+  raised,
+  danger as red,
+  text,
   css,
   T,
   label,
@@ -54,7 +63,6 @@ import {
   Logo,
   mark,
   identity,
-  duration,
 } from './Edition';
 import Svg, { Path } from 'react-native-svg';
 import {
@@ -78,22 +86,42 @@ function Btn({
       accessibilityRole="button"
       accessibilityLabel={hint || title}
       onPress={on}
+      hitSlop={small ? 5 : 1}
       style={({ pressed }) => [
         css.row,
         {
-          paddingHorizontal: small ? 10 : 15,
+          paddingHorizontal: small ? 12 : 16,
           height: small ? 35 : primary ? 55 : 48,
-          backgroundColor: primary ? cobalt : '#1c2028',
+          backgroundColor: primary ? accent : !title ? 'transparent' : raised,
+          borderWidth: primary || !title ? 0 : StyleSheet.hairlineWidth,
+          borderColor: '#ffffff1f',
           justifyContent: 'center',
-          borderRadius: primary ? 40 : small ? 18 : 12,
-          opacity: pressed ? 0.6 : 1,
+          borderRadius: primary ? 15 : small ? 11 : 12,
+          opacity: pressed ? 0.74 : 1,
+          transform: [{ scale: pressed ? 0.983 : 1 }],
         },
         style,
       ]}
     >
-      {Icon && <Icon size={18} color={white} />}
+      {Icon && (
+        <Icon
+          size={small ? 16 : 18}
+          strokeWidth={primary ? 2.1 : 1.75}
+          fill={primary ? ink : 'none'}
+          color={primary ? ink : text}
+        />
+      )}
       {!!title && (
-        <T b size={small ? 13 : 15} c={danger ? '#ff8e8e' : white}>
+        <T
+          b
+          size={small ? 13 : primary ? 16 : 15}
+          c={danger ? red : primary ? ink : white}
+          style={
+            primary
+              ? { fontFamily: 'Manrope-Bold', letterSpacing: -0.24 }
+              : undefined
+          }
+        >
           {title}
         </T>
       )}
@@ -162,8 +190,10 @@ async function request(path: string, data?: unknown, token?: string) {
 }
 function Player({ r }: { r: any }) {
   const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const available = height - insets.top - insets.bottom;
   const horizontal = width > height,
-    small = height < 500;
+    small = horizontal && available < 520;
   const s = r.steps[r.index],
     n = r.steps[r.index + 1];
   const before = r.steps
@@ -178,8 +208,12 @@ function Player({ r }: { r: any }) {
       { text: 'Finish', onPress: act('finish') },
     ]);
   const big = horizontal
-    ? Math.min(width * 0.127, height * 0.17, 160)
-    : Math.min((width - 55) * 0.286, height * 0.123);
+    ? Math.min(
+        (width - insets.left - insets.right) * 0.105,
+        available * 0.18,
+        160,
+      )
+    : Math.min((width - 55) * 0.252, height * 0.113);
   function stat(
     name: string,
     val: string | number,
@@ -189,18 +223,34 @@ function Player({ r }: { r: any }) {
       ? 32
       : horizontal
       ? Math.min(54, width * 0.052)
-      : Math.min(45, (width - 100) * 0.14),
+      : Math.min(42, (width - 100) * 0.129),
   ) {
     return (
-      <View style={{ gap: small ? 0 : 3, flex: 1 }}>
-        {label(name)}
+      <View style={{ gap: small ? 1 : 5, flex: 1 }}>
+        <T
+          b
+          size={small || width < 365 ? 10 : 11}
+          c={muted}
+          lines={1}
+          style={{ letterSpacing: 0.92 }}
+        >
+          {name.toUpperCase()}
+        </T>
         <View style={{ ...css.row, gap: 4, alignItems: 'baseline' }}>
           <T
             display
+            strong={name === 'Power'}
             lines={1}
             c={tint}
             size={unit && Number(val) >= 1000 ? size * 0.74 : size}
-            style={{ flexShrink: 1, lineHeight: size * 1.08, paddingRight: 1 }}
+            style={{
+              flexShrink: 1,
+              lineHeight:
+                ((unit === 'W' && name === 'Power') || !unit ? big : size) *
+                1.07,
+              paddingRight: 1,
+              letterSpacing: -size * 0.023,
+            }}
             fixed
           >
             {val}
@@ -219,7 +269,7 @@ function Player({ r }: { r: any }) {
     clock(Math.max(0, s.seconds - r.at)),
     '',
     white,
-    Math.min(big * 0.74, (width - 54) * 0.21) *
+    Math.min(big * 0.89, (width - 54) * 0.21) *
       (s.seconds - r.at >= 6000 ? 0.8 : 1),
   );
   const delta = Math.max(
@@ -234,14 +284,17 @@ function Player({ r }: { r: any }) {
           flex: horizontal ? 1.12 : undefined,
           backgroundColor: horizontal ? undefined : panel,
           borderRadius: 14,
-          padding: horizontal ? 0 : 16,
-          gap: horizontal ? 20 : 12,
+          borderWidth: horizontal ? 0 : StyleSheet.hairlineWidth,
+          borderColor: edge,
+          paddingHorizontal: horizontal ? 0 : width < 365 ? 10 : 16,
+          paddingVertical: horizontal ? 0 : 13,
+          gap: horizontal ? 20 : width < 365 ? 8 : 14,
         },
       ]}
     >
       {stat('Target', r.target || '—', 'W', blue)}
       {stat('Cadence', r.rpm || '—', 'rpm')}
-      {stat('Heart rate', r.hr || '—', 'bpm', '#ff988d')}
+      {stat('Heart rate', r.hr || '—', 'bpm')}
     </View>
   );
   const control = (op: string, Icon: any, hint: string) => (
@@ -252,42 +305,52 @@ function Player({ r }: { r: any }) {
       style={({ pressed }) => ({
         opacity: pressed ? 0.5 : 1,
         minWidth: 43,
-        height: small ? 40 : 50,
+        height: small ? 40 : 46,
         alignItems: 'center',
         justifyContent: 'center',
       })}
     >
-      {Icon ? <Icon color={white} size={20} /> : <T b>+1 min</T>}
+      {Icon ? (
+        <Icon strokeWidth={1.8} color={text} size={19} />
+      ) : (
+        <T b c={text}>
+          +1 min
+        </T>
+      )}
     </Pressable>
   );
   return (
     <ScrollView
       bounces={false}
       contentContainerStyle={{
-        paddingHorizontal: small ? 14 : width > 980 ? 44 : 21,
-        paddingVertical: small ? 4 : 18,
-        gap: small ? 5 : 14,
+        paddingHorizontal: small ? 14 : width > 980 ? 44 : 20,
+        paddingVertical: small ? 4 : available < 735 ? 10 : 16,
+        gap: small ? 5 : available < 735 ? 9 : 14,
         flexGrow: 1,
         justifyContent: 'space-between',
       }}
     >
       <View style={css.space}>
         <View style={[css.row, css.grow]}>
-          <Svg width={28} height={23} viewBox="0 0 45 33">
-            <Path d={mark} fill="#5987ff" />
+          <Svg width={24} height={20} viewBox="0 0 45 33">
+            <Path d={mark} fill={blue} />
           </Svg>
           <T size={16} b lines={1} style={{ flexShrink: 1 }}>
             {r.name}
           </T>
           {label(r.sim ? 'Sim' : s.free ? 'Free' : 'ERG', blue)}
         </View>
-        <Pressable hitSlop={9} onPress={confirm} style={{ padding: 7 }}>
-          <T b c="#ff9d94">
+        <Pressable
+          hitSlop={9}
+          onPress={confirm}
+          style={{ paddingVertical: small ? 4 : 7, paddingLeft: 10 }}
+        >
+          <T b c={text}>
             End
           </T>
         </Pressable>
       </View>
-      <View style={css.row}>
+      <View style={{ ...css.row, gap: 4 }}>
         {r.steps.length > 26 ? (
           <View style={{ height: 4, backgroundColor: edge, flex: 1 }}>
             <View
@@ -304,7 +367,7 @@ function Player({ r }: { r: any }) {
               key={i}
               style={{
                 flex: step.seconds,
-                backgroundColor: i < r.index ? blue : '#252c38',
+                backgroundColor: i < r.index ? '#7494be' : edge,
                 height: 4,
                 borderRadius: 1,
               }}
@@ -325,14 +388,19 @@ function Player({ r }: { r: any }) {
       <View
         style={{ ...css.row, alignItems: 'center', gap: horizontal ? 24 : 10 }}
       >
-        <View style={{ flex: 1.03 }}>
+        <View style={{ flex: 1.09 }}>
           <View style={[css.row, { alignItems: 'flex-start' }]}>
             {stat('Power', r.power, 'W', lime, big)}
             {time}
           </View>
-          {!small && !!r.target && (
+          {!small && (
             <View
-              style={{ marginTop: 9, height: 20, justifyContent: 'center' }}
+              style={{
+                opacity: r.target ? 1 : 0,
+                marginTop: 9,
+                height: 20,
+                justifyContent: 'center',
+              }}
             >
               <View style={css.space}>
                 {Array.from({ length: 41 }, (_, k) => (
@@ -344,8 +412,8 @@ function Player({ r }: { r: any }) {
                           ? white
                           : k >= 16 && k <= 24
                           ? '#7194c9'
-                          : '#424956',
-                      height: k === 20 ? 19 : k % 5 === 0 ? 12 : 6,
+                          : '#505965',
+                      height: k === 20 ? 17 : k % 5 === 0 ? 11 : 5,
                       width: k === 20 ? 2 : 1,
                     }}
                   />
@@ -357,8 +425,8 @@ function Player({ r }: { r: any }) {
                   left: (delta * 100 + '%') as any,
                   marginLeft: -3,
                   backgroundColor: lime,
-                  width: 6,
-                  height: 18,
+                  width: 5,
+                  height: 17,
                   borderRadius: 4,
                 }}
               />
@@ -368,7 +436,7 @@ function Player({ r }: { r: any }) {
         {horizontal && aux}
       </View>
       {!horizontal && aux}
-      <View style={{ gap: small ? 1 : 4 }}>
+      <View style={{ gap: small ? 1 : 4, minHeight: small ? 39 : 67 }}>
         <View style={css.space}>
           {label(
             r.paused
@@ -380,17 +448,25 @@ function Player({ r }: { r: any }) {
             {clock(r.elapsed)} elapsed
           </T>
         </View>
-        <T b size={small ? 14 : 18} lines={2}>
-          {r.notice ||
-            (r.paused
-              ? 'Ready when you are'
-              : s.message || 'Hold a smooth cadence')}
-        </T>
-        {!r.notice && s.cadence && !r.paused && (
-          <T size={small ? 12 : 14} c={muted}>
-            Aim for {s.cadence.join('–')} rpm
+        <View
+          style={{
+            flexDirection: small ? 'row' : 'column',
+            gap: small ? 14 : 3,
+            alignItems: small ? 'center' : 'stretch',
+          }}
+        >
+          <T b size={small ? 14 : 17} lines={2} style={{ flexShrink: 1 }}>
+            {r.notice ||
+              (r.paused
+                ? 'Ready when you are'
+                : s.message || 'Hold a smooth cadence')}
           </T>
-        )}
+          {!r.notice && s.cadence && !r.paused && (
+            <T size={small ? 12 : 14} c={muted}>
+              Aim for {s.cadence.join('–')} rpm
+            </T>
+          )}
+        </View>
       </View>
       <View style={{ gap: 7 }}>
         <Chart
@@ -398,8 +474,13 @@ function Player({ r }: { r: any }) {
           f={r.ftp}
           height={
             small
-              ? Math.max(48, height - 320)
-              : Math.min(300, height * (horizontal ? 0.26 : 0.171))
+              ? Math.max(46, available - 293)
+              : Math.min(
+                  300,
+                  horizontal
+                    ? available * 0.28
+                    : Math.max(76, Math.min(available * 0.18, available - 595)),
+                )
           }
           progress={progress}
           trace={r.trace}
@@ -424,7 +505,7 @@ function Player({ r }: { r: any }) {
       <View
         style={{
           flexDirection: horizontal ? 'row' : 'column',
-          gap: small ? 10 : 14,
+          gap: small ? 10 : 12,
           alignItems: 'center',
           justifyContent: 'center',
         }}
@@ -433,6 +514,7 @@ function Player({ r }: { r: any }) {
           style={{
             ...css.space,
             width: horizontal ? '62%' : '100%',
+            paddingRight: 3,
             maxWidth: 580,
           }}
         >
@@ -440,12 +522,16 @@ function Player({ r }: { r: any }) {
             style={{
               ...css.row,
               gap: 2,
-              borderRadius: 50,
+              borderRadius: 13,
               backgroundColor: panel,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: edge,
             }}
           >
             {control('minus', Minus, 'Lower intensity')}
-            <T b>{r.percent}%</T>
+            <T b lines={1} style={{ minWidth: 43, textAlign: 'center' }}>
+              {r.percent}%
+            </T>
             {control('plus', Plus, 'Raise intensity')}
           </View>
           {control('repeat', RotateCcw, 'Restart interval')}
@@ -469,7 +555,8 @@ function Player({ r }: { r: any }) {
 }
 function Home() {
   const { width } = useWindowDimensions(),
-    wide = width > 700;
+    wide = width > 700,
+    splitCalendar = width >= 1000;
   const [tab, setTab] = useState(0),
     [day, setDay] = useState(date()),
     [full, setFull] = useState(wide);
@@ -721,12 +808,12 @@ function Home() {
           lines={1}
           display={false}
           style={{ flexShrink: 1 }}
-          size={width < 400 ? 18 : 22}
+          size={width < 380 ? 17 : 21}
           b
         >
           {month(day)}
         </T>
-        <View style={css.row}>
+        <View style={{ ...css.row, gap: 0 }}>
           <Btn
             small
             hint="Previous period"
@@ -773,16 +860,16 @@ function Home() {
                     gap: 6,
                     paddingVertical: 7,
                     backgroundColor: active
-                      ? cobalt
+                      ? accent
                       : full
                       ? panel
                       : 'transparent',
-                    borderRadius: full ? 7 : 18,
+                    borderRadius: full ? 8 : 14,
                     opacity: !full || inside ? 1 : 0.42,
                     minHeight: full && wide ? 88 : 47,
                   }}
                 >
-                  <T c={!active && d === date() ? blue : white} b>
+                  <T c={active ? ink : d === date() ? blue : white} size={15} b>
                     {parse(d).getDate()}
                   </T>
                   {full && wide ? (
@@ -791,20 +878,18 @@ function Home() {
                         <View key={s.id}>
                           <Chart
                             mini
-                            accent={
-                              active ? white : identity(s.workout, f).color
-                            }
+                            accent={active ? ink : identity(s.workout, f).color}
                             w={s.workout}
                             f={f}
                             height={25}
                           />
-                          <T size={10} lines={1}>
+                          <T size={10} c={active ? ink : text} lines={1}>
                             {s.workout.name}
                           </T>
                         </View>
                       ))}
                       {rr.length > 0 && (
-                        <T c={green} size={11} lines={1}>
+                        <T c={active ? ink : green} size={11} lines={1}>
                           ✓ {rr[0].name}
                         </T>
                       )}
@@ -819,11 +904,11 @@ function Home() {
                               width: 5,
                               height: 5,
                               borderRadius: 5,
-                              backgroundColor: k
+                              backgroundColor: active
+                                ? ink
+                                : k
                                 ? green
-                                : active
-                                ? white
-                                : blue,
+                                : identity(ss[0].workout, f).color,
                             }}
                           />
                         ) : null,
@@ -863,7 +948,7 @@ function Home() {
   const details = (
     <View style={{ gap: 14 }}>
       <View style={css.space}>
-        <T size={21} b>
+        <T size={19} b>
           {pretty(day)}
         </T>
         <Btn
@@ -905,7 +990,7 @@ function Home() {
           marginTop: 9,
           gap: 14,
           paddingTop: 19,
-          borderTopWidth: 1,
+          borderTopWidth: StyleSheet.hairlineWidth,
           borderColor: edge,
         }}
       >
@@ -950,7 +1035,8 @@ function Home() {
       <T size={16}>{name}</T>
       <Switch
         value={opts[k]}
-        trackColor={{ true: '#3566dc' }}
+        trackColor={{ false: edge, true: '#516889' }}
+        thumbColor={android ? (opts[k] ? accent : muted) : undefined}
         onValueChange={v => {
           options({ [k]: v });
           if (k === 'mini' && v) call('overlay').catch(notify);
@@ -1078,7 +1164,11 @@ function Home() {
             key={name}
             style={[
               css.space,
-              { borderTopWidth: 1, borderColor: edge, paddingTop: 12 },
+              {
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderColor: edge,
+                paddingTop: 12,
+              },
             ]}
           >
             <T c={muted}>{name}</T>
@@ -1129,9 +1219,19 @@ function Home() {
         <Poster detail w={chosen} f={f} />
         <View style={css.space}>
           {label('Power profile')}
-          <T size={12} c={muted}>
-            FTP {f} W
-          </T>
+          <View style={{ ...css.row, gap: 7 }}>
+            <Svg width={17} height={4}>
+              <Path
+                d="M0 2 H17"
+                stroke={muted}
+                strokeDasharray="3 2"
+                strokeWidth={1}
+              />
+            </Svg>
+            <T size={12} c={muted}>
+              FTP {f} W
+            </T>
+          </View>
         </View>
         <Chart w={chosen} f={f} height={102} />
         <View style={[css.space, { marginTop: -10 }]}>
@@ -1204,7 +1304,7 @@ function Home() {
                 style={[
                   css.row,
                   {
-                    borderTopWidth: 1,
+                    borderTopWidth: StyleSheet.hairlineWidth,
                     borderColor: edge,
                     paddingTop: 13,
                     gap: 14,
@@ -1243,19 +1343,35 @@ function Home() {
     );
   } else if (tab === 0)
     body = (
-      <View style={{ flexDirection: wide ? 'row' : 'column', gap: 22 }}>
-        <View style={wide ? { flex: 1.7 } : undefined}>{calendar}</View>
-        <View style={wide ? { flex: 1 } : undefined}>{details}</View>
+      <View
+        style={{ flexDirection: splitCalendar ? 'row' : 'column', gap: 22 }}
+      >
+        <View style={splitCalendar ? { flex: 1.7 } : undefined}>
+          {calendar}
+        </View>
+        <View
+          style={
+            splitCalendar
+              ? { flex: 1 }
+              : wide
+              ? { width: '100%', maxWidth: 560, alignSelf: 'center' }
+              : undefined
+          }
+        >
+          {details}
+        </View>
       </View>
     );
   else if (tab === 1)
     body = (
       <>
         <View style={css.space}>
-          <T size={30} b>
+          <T size={29} b>
             Library
           </T>
-          {label(pad(plan.workouts.length) + ' saved')}
+          <T c={muted} size={13}>
+            {plan.workouts.length} saved
+          </T>
         </View>
         {wide ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
@@ -1273,7 +1389,7 @@ function Home() {
   else
     body = (
       <>
-        <T size={30} b>
+        <T size={29} b>
           Settings
         </T>
         <View style={css.card}>
@@ -1364,7 +1480,7 @@ function Home() {
     );
   return (
     <View style={css.grow}>
-      <View style={[css.space, { paddingHorizontal: 20, paddingVertical: 13 }]}>
+      <View style={[css.space, { paddingHorizontal: 20, paddingVertical: 16 }]}>
         {header ? (
           <Pressable hitSlop={10} style={css.row} onPress={back}>
             <ArrowLeft color={white} size={21} />
@@ -1403,9 +1519,9 @@ function Home() {
           />
         }
         contentContainerStyle={{
-          padding: 19,
-          paddingTop: 6,
-          gap: 15,
+          padding: 20,
+          paddingTop: header ? 6 : 10,
+          gap: 16,
           maxWidth: wide && !header && tab !== 2 ? 1300 : 680,
           width: '100%',
           alignSelf: 'center',
@@ -1419,7 +1535,7 @@ function Home() {
           css.space,
           {
             backgroundColor: bg,
-            borderTopWidth: 1,
+            borderTopWidth: StyleSheet.hairlineWidth,
             borderColor: edge,
             paddingTop: 12,
             paddingBottom: 10,
@@ -1439,7 +1555,7 @@ function Home() {
                 style={{
                   position: 'absolute',
                   height: 2,
-                  width: 36,
+                  width: 28,
                   top: -12,
                   borderRadius: 1,
                   backgroundColor: blue,
@@ -1447,11 +1563,11 @@ function Home() {
               />
             )}
             <Icon
-              color={tab === i ? white : muted}
-              size={21}
-              strokeWidth={tab === i ? 2.45 : 1.6}
+              color={tab === i ? blue : muted}
+              size={20}
+              strokeWidth={tab === i ? 2 : 1.65}
             />
-            <T b size={11} c={tab === i ? white : muted}>
+            <T b size={11.5} c={tab === i ? blue : muted}>
               {['Calendar', 'Library', 'Settings'][i]}
             </T>
           </Pressable>

@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		CE11D8D00F981A0E0A001004 = {isa = PBXBuildFile; fileRef = CE22D8D00F981A0E0A001004; };
+		CE11D8D00F981A0E0A001005 = {isa = PBXBuildFile; fileRef = CE22D8D00F981A0E0A001005; };
+		CE11D8D00F981A0E0A001006 = {isa = PBXBuildFile; fileRef = CE22D8D00F981A0E0A001006; };
 		CE11D8D00F981A0E0A001003 = {isa = PBXBuildFile; fileRef = CE22D8D00F981A0E0A001003; };
 		CE11D8D00F981A0E0A001002 = {isa = PBXBuildFile; fileRef = CE22D8D00F981A0E0A001002; };
 		CE11D8D00F981A0E0A001001 = {isa = PBXBuildFile; fileRef = CE22D8D00F981A0E0A001001; };
@@ -19,6 +22,9 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		CE22D8D00F981A0E0A001004 = {isa = PBXFileReference; lastKnownFileType = file; name = "Manrope-SemiBold.ttf"; path = "../android/app/src/main/assets/fonts/Manrope-SemiBold.ttf"; sourceTree = SOURCE_ROOT; };
+		CE22D8D00F981A0E0A001005 = {isa = PBXFileReference; lastKnownFileType = file; name = "Manrope-Bold.ttf"; path = "../android/app/src/main/assets/fonts/Manrope-Bold.ttf"; sourceTree = SOURCE_ROOT; };
+		CE22D8D00F981A0E0A001006 = {isa = PBXFileReference; lastKnownFileType = file; name = "BarlowCondensed-SemiBold.ttf"; path = "../android/app/src/main/assets/fonts/BarlowCondensed-SemiBold.ttf"; sourceTree = SOURCE_ROOT; };
 		CE22D8D00F981A0E0A001003 = {isa = PBXFileReference; lastKnownFileType = file; name = "Manrope-Medium.ttf"; path = "../android/app/src/main/assets/fonts/Manrope-Medium.ttf"; sourceTree = SOURCE_ROOT; };
 		CE22D8D00F981A0E0A001002 = {isa = PBXFileReference; lastKnownFileType = file; name = "Manrope-ExtraBold.ttf"; path = "../android/app/src/main/assets/fonts/Manrope-ExtraBold.ttf"; sourceTree = SOURCE_ROOT; };
 		CE22D8D00F981A0E0A001001 = {isa = PBXFileReference; lastKnownFileType = file; name = "BarlowCondensed-Bold.ttf"; path = "../android/app/src/main/assets/fonts/BarlowCondensed-Bold.ttf"; sourceTree = SOURCE_ROOT; };
@@ -52,6 +58,9 @@
 			isa = PBXGroup;
 			children = (
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
+		CE22D8D00F981A0E0A001004,
+		CE22D8D00F981A0E0A001005,
+		CE22D8D00F981A0E0A001006,
 		CE22D8D00F981A0E0A001003,
 		CE22D8D00F981A0E0A001002,
 		CE22D8D00F981A0E0A001001,
@@ -174,6 +183,9 @@
 			files = (
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
+		CE11D8D00F981A0E0A001004,
+		CE11D8D00F981A0E0A001005,
+		CE11D8D00F981A0E0A001006,
 		CE11D8D00F981A0E0A001003,
 		CE11D8D00F981A0E0A001002,
 		CE11D8D00F981A0E0A001001,

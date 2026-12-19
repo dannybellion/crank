@@ -342,9 +342,9 @@ class RideService : Service() {
             fun dp(value: Int) = (value * density).toInt()
             panel.background =
                 android.graphics.drawable.GradientDrawable().apply {
-                    setColor(Color.rgb(13, 16, 21))
+                    setColor(Color.rgb(21, 24, 29))
                     cornerRadius = dp(20).toFloat()
-                    setStroke(dp(1), Color.rgb(53, 59, 72))
+                    setStroke(dp(1), Color.rgb(65, 71, 81))
                 }
             panel.elevation = dp(7).toFloat()
             panel.setPadding(dp(14), dp(9), dp(14), dp(11))
@@ -359,12 +359,13 @@ class RideService : Service() {
                     includeFontPadding = false
                     line.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
                 }
-            wattsLabel = reading(Color.rgb(226, 252, 99))
+            wattsLabel = reading(Color.rgb(213, 246, 138))
             remainingLabel = reading(Color.WHITE).apply { gravity = Gravity.END }
             panel.addView(line, LinearLayout.LayoutParams(dp(238), -2))
             sub =
                 TextView(this).apply {
-                    textSize = 12f
+                    typeface = Typeface.createFromAsset(assets, "fonts/Manrope-Medium.ttf")
+                    textSize = 11.5f
                     setTextColor(Color.rgb(180, 192, 211))
                     setPadding(0, dp(3), 0, dp(10))
                     gravity = Gravity.CENTER
@@ -392,11 +393,13 @@ class RideService : Service() {
                 b.background =
                     android.graphics.drawable.GradientDrawable().apply {
                         setColor(
-                            if (op == "pause") Color.rgb(48, 95, 255) else Color.rgb(34, 38, 47)
+                            if (op == "pause") Color.rgb(162, 196, 255) else Color.rgb(39, 44, 53)
                         )
-                        cornerRadius = dp(21).toFloat()
+                        cornerRadius = dp(12).toFloat()
                     }
-                b.setTextColor(Color.WHITE)
+                b.setTextColor(
+                    if (op == "pause") Color.rgb(17, 36, 64) else Color.rgb(211, 216, 224)
+                )
                 b.textSize = 18f
                 b.contentDescription =
                     when (op) {
@@ -423,7 +426,7 @@ class RideService : Service() {
         remainingLabel.text = "%02d:%02d".format(t / 60, t % 60)
         sub.text =
             if (paused) "Paused   ·   $percent%"
-            else "→ $watts W    ·    $rpm rpm    ·    ♥ $hr    ·    $percent%"
+            else "→ $watts W    ·    $rpm rpm    ·    $hr bpm    ·    $percent%"
         toggle.text = if (paused) "▶" else "Ⅱ"
     }
 
