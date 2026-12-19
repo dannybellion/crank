@@ -467,6 +467,8 @@ it('opens a planned workout and a recorded ride straight from the same calendar 
       n => n.props.onPress && n.props.accessibilityLabel?.includes(name),
     )[0];
   expect(item('Easy spin').props.accessibilityLabel).toContain('160 W avg');
+  expect(item('Easy spin').props.accessibilityLabel).toContain('Completed');
+  expect(texts()).not.toContain('COMPLETED');
   await press(item(workout.name));
   expect(button('Reschedule')).toBeDefined();
   await press(button('Reschedule')!);
@@ -542,4 +544,38 @@ it('uses the recording FTP and stores only a compact profile for an offline retu
   globalThis.fetch = jest.fn().mockRejectedValue(Error('Offline'));
   await reopen();
   expect(texts()).toContain('30 min  ·  180 W avg  ·  50 TSS');
+});
+
+it('keeps every day and the Thursday workout visible after choosing Saturday', async () => {
+  const { add, pretty, parse } = require('../calendar');
+  jest.setSystemTime(parse('2026-12-19'));
+  const workout = initial.workouts[1];
+  await Store.setItem(
+    prefix + 'cache',
+    JSON.stringify({
+      rider: 'tester',
+      version: 2,
+      connected: false,
+      plan: {
+        ...initial,
+        sessions: [
+          { id: 'thu', date: '2026-12-24', workout },
+          { id: 'sat', date: '2026-12-26', workout: initial.workouts[0] },
+        ],
+      },
+      rides: [],
+    }),
+  );
+  await reopen();
+  await press(button('Show month')!);
+  await press(button(pretty('2026-12-26'))!);
+  for (let i = 0; i < 14; i++)
+    expect(button('Plan for ' + pretty(add('2026-12-21', i)))).toBeDefined();
+  expect(texts()).toEqual(
+    expect.arrayContaining([workout.name, 'MON', 'THU', 'SAT']),
+  );
+  expect(texts()).not.toContain('PLANNED');
+  expect(button('Show earlier days')).toBeUndefined();
+  await press(button('Plan for ' + pretty('2026-12-25'))!);
+  expect(texts()).toContain(pretty('2026-12-25'));
 });

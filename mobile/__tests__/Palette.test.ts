@@ -2,6 +2,8 @@ import {
   bg,
   panel,
   raised,
+  completedPanel,
+  green,
   muted,
   text,
   white,
@@ -35,4 +37,9 @@ test('labels, secondary controls and primary actions stay readable', () => {
 test('primary readings stand out on the ride screen', () => {
   for (const color of [lime, white])
     expect(contrast(color, bg)).toBeGreaterThanOrEqual(10);
+});
+
+test('completed ride details and the filled check stay legible', () => {
+  for (const color of [white, muted, danger, green])
+    expect(contrast(color, completedPanel)).toBeGreaterThanOrEqual(4.5);
 });

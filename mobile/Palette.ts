@@ -2,6 +2,7 @@
 export const bg = '#15181d',
   panel = '#1e2229',
   raised = '#272c35',
+  completedPanel = '#1b302e',
   edge = '#333942',
   white = '#f1f3f6',
   text = '#d3d8e0',

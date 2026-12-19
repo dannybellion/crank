@@ -1,5 +1,5 @@
 import Store from '@react-native-async-storage/async-storage';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   BackHandler,
   View,
@@ -11,19 +11,19 @@ import {
 } from 'react-native';
 import {
   Check,
+  CircleDashed,
+  FlaskConical,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Plus,
   Play,
 } from 'lucide-react-native';
 import Svg, { Path, Defs, LinearGradient, Stop } from 'react-native-svg';
 import {
   T,
   css,
-  label,
-  identity,
+  completedPanel,
   muted,
   white,
   edge,
@@ -143,7 +143,7 @@ export function MonthPicker({
     d => d.slice(0, 7) <= first.slice(0, 7),
   );
   return (
-    <View style={{ gap: 6 }}>
+    <View style={s.month}>
       <Navigation
         title={
           <T b size={19} lines={1} style={css.grow}>
@@ -265,24 +265,26 @@ type Actions = {
 function Item({
   name,
   state,
-  color,
   detail,
   onPress,
   chart,
-  complete = false,
   meta,
   failed = false,
 }: {
   name: string;
-  state: string;
-  color: string;
+  state: 'Planned' | 'Completed' | 'Simulation' | 'Not ridden';
   detail: string;
   onPress: () => void;
   chart?: React.ReactNode;
-  complete?: boolean;
   meta?: string;
   failed?: boolean;
 }) {
+  const note =
+    state === 'Not ridden'
+      ? state
+      : state === 'Simulation'
+      ? [state, meta].filter(Boolean).join(' · ')
+      : undefined;
   return (
     <Pressable
       accessibilityRole="button"
@@ -290,36 +292,38 @@ function Item({
         .filter(Boolean)
         .join(' · ')}
       onPress={onPress}
-      style={({ pressed }) => [s.card, pressed && { backgroundColor: raised }]}
+      style={({ pressed }) => [
+        s.card,
+        state === 'Completed' && s.completed,
+        pressed && s.pressed,
+      ]}
     >
-      <View style={css.space}>
-        <View style={[css.row, { gap: 5, flex: 1 }]}>
-          {complete && <Check size={15} strokeWidth={2.5} color={color} />}
-          {label(state, color)}
-          {!!meta && (
-            <T
-              c={failed ? danger : muted}
-              size={12}
-              lines={1}
-              style={{ flexShrink: 1 }}
-            >
-              {' '}
-              · {meta}
+      <View style={css.row}>
+        <T size={19} b lines={2} style={css.grow}>
+          {name}
+        </T>
+        {state === 'Completed' && (
+          <>
+            <T size={12} c={failed ? danger : muted}>
+              {meta}
             </T>
-          )}
-        </View>
-        {complete || color === muted ? (
-          <ChevronRight size={17} color={muted} />
-        ) : (
-          <Play size={14} color={blue} fill={blue} />
+            <View style={s.check}>
+              <Check size={15} strokeWidth={3} color={completedPanel} />
+            </View>
+          </>
         )}
+        {state === 'Planned' && <Play size={15} color={blue} fill={blue} />}
+        {state === 'Not ridden' && <CircleDashed size={18} color={muted} />}
+        {state === 'Simulation' && <FlaskConical size={18} color={muted} />}
       </View>
-      <T size={19} b lines={2}>
-        {name}
-      </T>
       <T c={muted} size={13}>
         {detail}
       </T>
+      {note && (
+        <T size={12} c={failed ? danger : muted}>
+          {note}
+        </T>
+      )}
       {chart}
     </Pressable>
   );
@@ -329,8 +333,10 @@ function WeekHeading({ week }: { week: Week }) {
   const { days, actual, remaining } = week;
   return (
     <View style={s.weekHeading}>
-      {label(range(days[0].day, days[6].day))}
-      <View style={[css.row, { gap: 12, flexWrap: 'wrap' }]}>
+      <T size={13} c={muted} b>
+        {range(days[0].day, days[6].day)}
+      </T>
+      <View style={s.totals}>
         {days.every(d => !d.rides.length && !d.planned.length) && (
           <T size={12} c={muted}>
             {days[6].day < date() ? 'No rides' : 'No workouts planned'}
@@ -371,59 +377,40 @@ function DayRow({
     isToday = day === today,
     past = day < today,
     empty = !rides.length && !planned.length;
-  const tint = isToday || selected ? blue : past ? muted : white;
-  const addRide = () => planOn(day),
-    a11y = 'Plan for ' + pretty(day);
-  if (empty && !isToday && !selected)
-    return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={a11y}
-        onPress={addRide}
-        style={({ pressed }) => [
-          s.quietDay,
-          pressed && { backgroundColor: panel },
-        ]}
-      >
-        <T c={muted} b size={15} style={{ width: 43, textAlign: 'center' }}>
+  const tint = empty ? muted : isToday || selected ? blue : white;
+  const dateButton = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={'Plan for ' + pretty(day)}
+      onPress={() => planOn(day)}
+      style={({ pressed }) => [
+        empty ? s.emptyDay : s.rail,
+        pressed && s.pressed,
+      ]}
+    >
+      <View style={s.stamp}>
+        <T c={tint} size={10} b fixed style={s.weekday}>
+          {weekday(day).slice(0, 3).toUpperCase()}
+        </T>
+        <T display fixed c={tint} size={29} style={s.numeral}>
           {numeral(day)}
         </T>
-        <T c={muted} size={14} style={css.grow}>
-          {parse(day).toLocaleDateString('en-GB', { weekday: 'long' })}
-        </T>
-        <Plus size={18} color={muted} />
-      </Pressable>
-    );
+        {isToday && <View style={s.todayMark} />}
+      </View>
+    </Pressable>
+  );
+  if (empty) return dateButton;
   return (
     <View style={s.day}>
-      <View style={s.rail}>
-        <T c={tint} size={10} b fixed style={{ letterSpacing: 0.8 }}>
-          {isToday ? 'TODAY' : weekday(day).toUpperCase()}
-        </T>
-        <T display fixed c={tint} size={29} style={{ lineHeight: 32 }}>
-          {numeral(day)}
-        </T>
-        {!empty && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={a11y}
-            style={s.tap}
-            onPress={addRide}
-          >
-            <Plus size={19} color={muted} />
-          </Pressable>
-        )}
-      </View>
-      <View style={{ flex: 1, gap: 8 }}>
+      {dateButton}
+      <View style={s.items}>
         {planned.map(({ session, seconds, tss, intensity }) => {
           const w = session.workout;
-          const { color } = identity(w, ftp);
           return (
             <Item
               key={session.id}
               name={w.name}
               state={past ? 'Not ridden' : 'Planned'}
-              color={past ? muted : blue}
               detail={
                 duration(seconds) +
                 '  ·  ' +
@@ -438,7 +425,7 @@ function DayRow({
                   height={42}
                   f={ftp}
                   w={w}
-                  accent={past ? muted : color}
+                  accent={past ? muted : blue}
                 />
               }
               onPress={() => workout(session)}
@@ -465,9 +452,7 @@ function DayRow({
           return (
             <Item
               key={r.id}
-              complete
               name={r.name}
-              color={color}
               state={r.sim ? 'Simulation' : 'Completed'}
               detail={detail}
               meta={status}
@@ -477,22 +462,6 @@ function DayRow({
             />
           );
         })}
-        {empty && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={a11y}
-            onPress={addRide}
-            style={({ pressed }) => [
-              s.empty,
-              pressed && { backgroundColor: raised },
-            ]}
-          >
-            <T c={blue} size={14} b>
-              Plan a ride
-            </T>
-            <Plus size={19} color={blue} />
-          </Pressable>
-        )}
       </View>
     </View>
   );
@@ -568,7 +537,6 @@ export default function Agenda({
   ...actions
 }: AgendaProps) {
   const [expanded, expand] = useState(false);
-  const [unfolded, unfold] = useState(false);
   const [revision, reset] = useState(0);
   const [highlight, highlightDate] = useState(false);
   useEffect(() => {
@@ -596,7 +564,6 @@ export default function Agenda({
     highlightDate(highlightSelection);
     select(d);
     expand(false);
-    unfold(false);
     reset(n => n + 1);
   }
   const picker = (
@@ -607,19 +574,17 @@ export default function Agenda({
       index={index}
     />
   );
-  // Keep a neighbouring ride in view. Longer runs of previous dates
-  // expand in place so selecting Today never lands halfway through a row.
-  const earlier = weeks[0].days.filter(d => d.day < day);
-  const last = earlier[earlier.length - 1];
-  const before =
-    last && (last.rides.length || last.planned.length)
-      ? earlier.slice(0, -1)
-      : earlier;
-  const hidden = !unfolded && before.length >= 2 ? before : [];
-  const entries = hidden.reduce(
-    (n, d) => n + d.planned.length + d.rides.length,
-    0,
-  );
+  // Keep Monday in view whenever the chosen date already fits on screen.
+  const list = useRef<ScrollView>(null);
+  const [viewport, setViewport] = useState(0);
+  const [focus, setFocus] = useState({ key: '', y: 0, height: 0 });
+  const listKey = day + ':' + revision;
+  useEffect(() => {
+    if (!viewport || focus.key !== listKey) return;
+    const offset = focus.y + focus.height - viewport;
+    if (offset > 0)
+      list.current?.scrollTo({ y: Math.min(focus.y, offset), animated: false });
+  }, [viewport, focus, listKey]);
   const main = (
     <View style={css.grow}>
       <View style={s.toolbar}>
@@ -647,14 +612,14 @@ export default function Agenda({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Show month"
-                  style={[css.row, css.grow, { minHeight: 44, gap: 5 }]}
+                  style={s.monthButton}
                   onPress={() => expand(true)}
                 >
                   <T
                     size={width < 380 ? 19 : 22}
                     b
                     lines={1}
-                    style={{ flexShrink: 1 }}
+                    style={s.monthTitle}
                   >
                     {month(day)}
                   </T>
@@ -668,7 +633,9 @@ export default function Agenda({
         )}
       </View>
       <ScrollView
-        key={day + ':' + revision}
+        ref={list}
+        key={listKey}
+        onLayout={e => setViewport(e.nativeEvent.layout.height)}
         refreshControl={
           <RefreshControl
             refreshing={busy}
@@ -678,36 +645,22 @@ export default function Agenda({
         }
         contentContainerStyle={s.list}
       >
-        {weeks.map((week, i) => (
+        {weeks.map(week => (
           <React.Fragment key={week.days[0].day}>
             <WeekHeading week={week} />
-            {i === 0 && hidden.length > 0 && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Show earlier days"
-                onPress={() => unfold(true)}
-                style={s.fold}
+            {week.days.map(data => (
+              <View
+                key={data.day}
+                onLayout={
+                  day === data.day
+                    ? e => {
+                        const { y, height: rowHeight } = e.nativeEvent.layout;
+                        setFocus({ key: listKey, y, height: rowHeight });
+                      }
+                    : undefined
+                }
               >
-                <T c={muted} size={13}>
-                  {range(first, hidden[hidden.length - 1].day)}
-                  {entries
-                    ? '  ·  ' +
-                      entries +
-                      (entries === 1 ? ' workout' : ' workouts')
-                    : ''}
-                </T>
-                <View style={css.row}>
-                  <T c={blue} size={13} b>
-                    Show days
-                  </T>
-                  <ChevronDown color={blue} size={16} />
-                </View>
-              </Pressable>
-            )}
-            {week.days.map((data, j) =>
-              i === 0 && j < hidden.length ? null : (
                 <DayRow
-                  key={data.day}
                   {...actions}
                   data={data}
                   ftp={plan.ftp}
@@ -715,8 +668,8 @@ export default function Agenda({
                   today={today}
                   selected={day === data.day && (day !== first || highlight)}
                 />
-              ),
-            )}
+              </View>
+            ))}
           </React.Fragment>
         ))}
         <Pressable
@@ -749,6 +702,10 @@ const s = StyleSheet.create({
     alignSelf: 'center',
     flexDirection: 'row',
   },
+  month: { gap: 6 },
+  monthButton: { ...css.row, ...css.grow, minHeight: 44, gap: 5 },
+  monthTitle: { flexShrink: 1 },
+  totals: { ...css.row, gap: 12, flexWrap: 'wrap' },
   toolbar: { paddingHorizontal: 20, paddingBottom: 5 },
   sidebar: { width: 380, flexGrow: 0, paddingHorizontal: 24 },
   list: { paddingHorizontal: 20, paddingBottom: 24 },
@@ -788,21 +745,24 @@ const s = StyleSheet.create({
     borderColor: edge,
     paddingVertical: 10,
   },
-  rail: { width: 43, alignItems: 'center', paddingTop: 1 },
-  empty: {
-    backgroundColor: '#202a39',
-    ...css.space,
-    flex: 1,
-    minHeight: 46,
-    paddingLeft: 10,
-    paddingRight: 12,
-    borderRadius: 12,
+  items: { flex: 1, gap: 8 },
+  rail: { width: 44, borderRadius: 10 },
+  stamp: { width: 44, alignItems: 'center', paddingTop: 1 },
+  weekday: { letterSpacing: 0.8 },
+  numeral: { lineHeight: 32 },
+  todayMark: {
+    position: 'absolute',
+    top: 6,
+    right: 0,
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: blue,
   },
-  quietDay: {
-    ...css.row,
-    gap: 11,
-    minHeight: 49,
-    paddingRight: 12,
+  pressed: { backgroundColor: raised },
+  emptyDay: {
+    minHeight: 72,
+    justifyContent: 'center',
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: edge,
   },
@@ -815,11 +775,17 @@ const s = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: edge,
   },
-  fold: {
-    ...css.space,
-    height: 46,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: edge,
+  completed: {
+    backgroundColor: completedPanel,
+    borderColor: '#36554e',
+  },
+  check: {
+    backgroundColor: green,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   next: { ...css.row, justifyContent: 'center', minHeight: 60 },
 });
