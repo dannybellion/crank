@@ -54,6 +54,7 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
     private var commandId = -1
     private var writeComplete = false
     private var response: Int? = null
+    private var tryWahooTarget = false
     private var stage = "Bluetooth"
     private val events = ArrayDeque<String>()
 
@@ -228,7 +229,7 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
         val c = cp ?: return
         phase(
             when (op) {
-                0 -> "ERG control"
+                0 -> if (wahoo) "Wahoo setup" else "ERG control"
                 4 -> "Resistance"
                 5 -> "Power target"
                 7 -> "Trainer start"
@@ -237,6 +238,7 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
         )
         writeComplete = false
         response = null
+        tryWahooTarget = false
         pending = op
         whenSent = SystemClock.elapsedRealtime()
         sent = wanted
@@ -250,6 +252,7 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
                     8 -> byteArrayOf(8, 1)
                     else -> byteArrayOf(op.toByte())
                 }
+        if (wahoo && op == 5) record("Requesting $sent W")
         commandId = packet.u(0)
         c.value = packet
         if (gatt?.writeCharacteristic(c) != true) retry("$stage write blocked · retrying")
@@ -311,6 +314,10 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
                 if (value.u(1) != commandId) return@on
                 if (wahoo) {
                     if (value.u(0) != 1) return@on
+                    // A CORE may reply 01 20 02 yet accept ERG. This is permission to
+                    // try the target, never confirmation of a power command.
+                    // https://github.com/dvmarinoff/Auuki/issues/50
+                    tryWahooTarget = value.contentEquals(byteArrayOf(1, 0x20, 2))
                     response = if (value.size == 2) 1 else value.u(2)
                 } else {
                     if (value.size < 3 || value.u(0) != 128) return@on
@@ -333,17 +340,22 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
             return
         }
         // Some trainers accept power targets without implementing Start/Resume.
-        if (result != 1 && !(op == 7 && result == 2)) {
+        if (result != 1 && !tryWahooTarget && !(op == 7 && result == 2)) {
             retry("$stage rejected ($protocol $result) · retrying")
             return
         }
         when (op) {
-            0 -> if (wahoo) trainerStarted() else send(7)
+            0 ->
+                when {
+                    !wahoo -> send(7)
+                    ride.paused -> trainerStarted()
+                    else -> send(if (wanted == 0) 4 else 5)
+                }
             7 -> trainerStarted()
             4,
             5 -> {
                 last = sent
-                tick(wanted)
+                if (wahoo && !ready) trainerStarted() else tick(wanted)
             }
         }
     }
