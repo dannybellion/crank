@@ -25,6 +25,7 @@ import {
 import Store from '@react-native-async-storage/async-storage';
 import * as Keychain from 'react-native-keychain';
 import {
+  PictureInPicture2,
   CalendarDays,
   Layers,
   Settings2,
@@ -189,7 +190,46 @@ async function request(path: string, data?: unknown, token?: string) {
   if (!r.ok) throw Error(value.error || 'Unable to reach Crank');
   return value;
 }
-function Player({ r }: { r: any }) {
+function Player({
+  r,
+  allowed,
+  setMini,
+}: {
+  r: any;
+  allowed: boolean;
+  setMini: (enabled: boolean) => void;
+}) {
+  const miniReady = r.mini && allowed && !r.overlayFailed;
+  const showMini = () =>
+    Alert.alert(
+      'Floating player',
+      r.overlayFailed
+        ? 'Android couldn’t open the player. Retry and switch apps again.'
+        : miniReady
+        ? 'The player appears when you leave Crank.'
+        : allowed
+        ? 'Show power, time and ride controls over other apps.'
+        : 'Choose Crank in Android settings and allow display over other apps. Then return to your ride.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        ...(!miniReady
+          ? [
+              {
+                text: !allowed
+                  ? 'Open settings'
+                  : r.overlayFailed
+                  ? 'Retry'
+                  : 'Turn on',
+                onPress: () => setMini(true),
+              },
+            ]
+          : []),
+        ...(r.mini
+          ? [{ text: 'Turn off', onPress: () => setMini(false) }]
+          : []),
+      ],
+    );
+
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const available = height - insets.top - insets.bottom;
@@ -360,6 +400,20 @@ function Player({ r }: { r: any }) {
             label(r.sim ? 'Sim' : s.free ? 'Free' : 'ERG', blue)
           )}
         </View>
+        {android && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Floating player"
+            hitSlop={8}
+            onPress={showMini}
+            style={{ paddingHorizontal: 12, paddingVertical: 5 }}
+          >
+            <PictureInPicture2
+              size={21}
+              color={miniReady ? blue : r.mini ? red : muted}
+            />
+          </Pressable>
+        )}
         <Pressable
           hitSlop={9}
           onPress={confirm}
@@ -611,6 +665,23 @@ function Home() {
     });
   const [busy, setBusy] = useState(false),
     [move, setMove] = useState(false);
+  const [overlayAllowed, setOverlayAllowed] = useState(false);
+  function checkOverlay() {
+    if (android)
+      call('overlayState')
+        .then(r => setOverlayAllowed(!!r.allowed))
+        .catch(() => setOverlayAllowed(false));
+  }
+  async function setMini(enabled: boolean) {
+    try {
+      await call('setOverlay', { enabled });
+      options({ mini: enabled });
+      if (enabled) await call('overlay');
+      checkOverlay();
+    } catch (error) {
+      notify(error);
+    }
+  }
   const saving = useRef(false),
     refreshing = useRef(false);
   const options = (v: any) => {
@@ -687,9 +758,13 @@ function Home() {
       if (o) setOpts(JSON.parse(o));
       await refresh();
     }
+    checkOverlay();
     init().catch(notify);
     const sub = AppState.addEventListener('change', v => {
-      if (v === 'active') refresh();
+      if (v === 'active') {
+        checkOverlay();
+        refresh();
+      }
     });
     const sync = setInterval(() => {
       if (AppState.currentState === 'active') refresh();
@@ -799,7 +874,8 @@ function Home() {
     });
     return () => sub.remove();
   }, [page, summary, tab, live, chosen, move]);
-  if (live) return <Player r={live} />;
+  if (live)
+    return <Player r={live} allowed={overlayAllowed} setMini={setMini} />;
   const f = plan.ftp;
   const open = (w: Workout, s?: Session) => {
     choose(w);
@@ -1066,8 +1142,8 @@ function Home() {
         trackColor={{ false: edge, true: '#516889' }}
         thumbColor={android ? (opts[k] ? accent : muted) : undefined}
         onValueChange={v => {
-          options({ [k]: v });
-          if (k === 'mini' && v) call('overlay').catch(notify);
+          if (k === 'mini') setMini(v);
+          else options({ [k]: v });
         }}
       />
     </View>
@@ -1095,6 +1171,18 @@ function Home() {
     <View style={css.card}>
       {toggle('Simulated ride', 'sim')}
       {android && toggle('Floating player', 'mini')}
+      {android &&
+        opts.mini &&
+        (overlayAllowed ? (
+          <T c={muted}>Appears over other apps during a ride.</T>
+        ) : (
+          <>
+            <T c={text}>
+              Permission needed. Select Crank and allow display over other apps.
+            </T>
+            <Btn title="Open Android settings" on={() => setMini(true)} />
+          </>
+        ))}
       {label('Trainer · Bluetooth')}
       {selectedDevice('trainer')}
       {label('Heart rate')}
