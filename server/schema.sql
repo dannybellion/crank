@@ -18,3 +18,8 @@ CREATE INDEX IF NOT EXISTS by_start ON recordings(rider, started DESC);
 CREATE TABLE IF NOT EXISTS integrations (
   rider TEXT PRIMARY KEY NOT NULL, token TEXT NOT NULL, revision INTEGER NOT NULL
 );
+-- One-use link from an authenticated legacy phone to its browser consent.
+CREATE TABLE IF NOT EXISTS owner_setup (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  ticket TEXT, consent TEXT, expires INTEGER NOT NULL
+);

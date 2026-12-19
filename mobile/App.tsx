@@ -916,7 +916,7 @@ function Home({
               title={status === 'Sign in again' ? 'Sign in' : 'Try again'}
               on={status === 'Sign in again' ? login : refresh}
             />
-            <Btn title="Sign out" on={signOut} />
+            {!account.legacy && <Btn title="Sign out" on={signOut} />}
           </>
         )}
       </View>
@@ -1629,10 +1629,18 @@ function Home({
         {deviceSettings}
         <View style={css.card}>
           {label('Account · ' + status)}
-          <T>Rider {account.rider.slice(0, 8)}</T>
+          <T>
+            {account.rider === 'original'
+              ? 'Personal account'
+              : 'Rider ' + account.rider.slice(0, 8)}
+          </T>
           {account.legacy || status === 'Sign in again' ? (
             <>
-              <T>Sign in to keep syncing your workouts and rides.</T>
+              <T>
+                {account.legacy
+                  ? 'Link your existing rides and workouts to your new login. Sign up the first time, then use the same account for your training apps.'
+                  : 'Sign in to keep syncing your workouts and rides.'}
+              </T>
               <Btn title="Sign in" on={login} primary />
             </>
           ) : (
@@ -1673,7 +1681,7 @@ function Home({
               ))}
             </>
           )}
-          <Btn title="Sign out" on={signOut} />
+          {!account.legacy && <Btn title="Sign out" on={signOut} />}
         </View>
         <View style={css.card}>
           {label(

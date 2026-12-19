@@ -132,3 +132,41 @@ test('a response that arrives after sign-out cannot repopulate the cache', async
   respond(response({ rider: 'a' }));
   await expect(pending).rejects.toBeInstanceOf(SignInRequired);
 });
+
+test('upgrading a paired phone authenticates the link and keeps the existing ride queue and trainer', async () => {
+  deployment.migrateLegacy = true;
+  (Keychain.getGenericPassword as jest.Mock)
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce({ username: 'crank', password: 'existing' });
+  await Store.setItem('devices', JSON.stringify({ trainer: 'KICKR' }));
+  await Store.setItem('ride:test', 'offline');
+  const old = await Account.restore();
+  expect(old?.legacy).toBe(true);
+  (globalThis.fetch as jest.Mock)
+    .mockResolvedValueOnce(response({ clientId: 'phone', setup: 'temporary' }))
+    .mockResolvedValueOnce(response({ rider: 'original', plan: { ftp: 270 } }));
+  const next = await Account.signIn(old!);
+  expect(globalThis.fetch).toHaveBeenCalledWith(
+    'https://crank.test/mobile-client',
+    expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({ Authorization: 'Bearer existing' }),
+    }),
+  );
+  expect(authorize).toHaveBeenCalledWith(
+    expect.objectContaining({
+      additionalParameters: {
+        setup: 'temporary',
+        resource: 'https://crank.test/app',
+      },
+    }),
+  );
+  expect(JSON.stringify((authorize as jest.Mock).mock.calls)).not.toContain(
+    'existing',
+  );
+  expect(next.legacy).toBe(false);
+  expect(await Store.getItem(next.key('ride:test'))).toBe('offline');
+  expect(await Store.getItem(next.key('devices'))).toContain('KICKR');
+  expect(await Store.getItem(next.key('cache'))).toContain('270');
+  expect(Keychain.resetGenericPassword).toHaveBeenCalledWith();
+});

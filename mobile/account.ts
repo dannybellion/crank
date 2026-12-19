@@ -162,8 +162,13 @@ export class Account {
   static async signIn(current?: Account) {
     if (origin === 'https://crank.example')
       throw Error('Set your Crank server address in the build settings first.');
-    const { clientId } = await send('mobile-client');
-    const login = await authorize(settings(clientId));
+    const { clientId, setup } = current?.legacy
+      ? await current.request('mobile-client', {})
+      : await send('mobile-client');
+    const config = settings(clientId);
+    if (setup)
+      config.additionalParameters = { ...config.additionalParameters, setup };
+    const login = await authorize(config);
     const state = await send('state', undefined, login.accessToken);
     if (!state.rider || !login.refreshToken)
       throw Error('This server does not support Crank accounts.');

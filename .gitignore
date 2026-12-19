@@ -14,3 +14,6 @@ wrangler.local.jsonc
 *.mobileprovision
 *.pem
 *.aab
+mobile/deployment.local.ts
+.infisical.json
+.infisical.yaml

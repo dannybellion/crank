@@ -47,6 +47,8 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
       d1Databases: ["DB"],
       kvNamespaces: ["OAUTH_KV"],
       bindings: {
+        APP: "old-phone",
+        MCP: "old-client",
         PUBLIC_ORIGIN: origin,
         OIDC_ISSUER: issuer,
         OIDC_CLIENT_ID: "test-client",
@@ -111,8 +113,8 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
       .trim()
   );
   await db
-    .prepare("INSERT INTO identities VALUES(?,?,?)")
-    .bind(issuer, subject, "original")
+    .prepare("INSERT INTO plans VALUES('original',4,?)")
+    .bind(JSON.stringify({ ftp: 270, workouts: [], sessions: [] }))
     .run();
   const req = (path, options = {}) =>
     mf.dispatchFetch(origin + path, { ...options, redirect: "manual" });
@@ -168,7 +170,13 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
     });
   async function login(
     mobile,
-    { denied = false, uninvited = false, wrongAudience = false } = {}
+    {
+      denied = false,
+      uninvited = false,
+      wrongAudience = false,
+      setup,
+      expired = false,
+    } = {}
   ) {
     const client_id = mobile ? phone : connector,
       redirect_uri = mobile ? redirect : callback;
@@ -182,12 +190,14 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
         redirect_uri,
         scope: (mobile ? "account" : "training") + " offline_access",
         resource,
+        ...(setup ? { setup } : {}),
         state: "check",
         code_challenge: challenge(code_verifier),
         code_challenge_method: "S256",
       });
     const prompt = await req(start);
     if (wrongAudience) return check(prompt, 400);
+    if (expired) return check(prompt, 403);
     await check(prompt);
     const handle = (await prompt.text()).match(
       /name="handle" value="([^"]+)"/
@@ -248,7 +258,22 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
   subject = "stranger";
   await login(true, { uninvited: true });
   subject = "rider-a";
-  const app = await login(true);
+  const setupPhone = (token) =>
+    req("/mobile-client", { method: "POST", ...auth(token) });
+  await check(await setupPhone("old-client"), 401);
+  const { setup } = await (await check(await setupPhone("old-phone"))).json();
+  assert.ok(setup);
+  const app = await login(true, { setup });
+  await login(true, { setup, expired: true });
+  assert.equal(
+    (await (await check(await setupPhone("old-phone"))).json()).setup,
+    undefined
+  );
+  assert.equal(
+    (await (await check(await req("/state", auth(app.access_token)))).json())
+      .plan.ftp,
+    270
+  );
   const mcp = await login(false);
   assert.equal(
     (await (await check(await req("/state", auth(app.access_token)))).json())

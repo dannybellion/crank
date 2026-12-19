@@ -34,7 +34,7 @@ function page(
   status = 200
 ) {
   headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Referrer-Policy", "same-origin");
   headers.set("Cache-Control", "no-store");
   headers.set(
     "Content-Security-Policy",
@@ -58,9 +58,12 @@ function consent(
   details: ConsentDescription,
   mobile: boolean,
   handle: string,
-  headers: Headers
+  headers: Headers,
+  linking = false
 ) {
-  const explanation = mobile
+  const explanation = linking
+    ? "The account you choose will own your existing rides and workouts. If this is your first visit, choose Sign up on the next screen."
+    : mobile
     ? "Sync your library, calendar, FTP and ride history on this device. Manage uploads to Intervals.icu in Settings."
     : "This app can read your FTP, workouts and ride history, including heart rate, and edit your workouts and calendar. You can revoke access in Crank Settings.";
   const client = mobile
@@ -80,7 +83,11 @@ function consent(
      : ""
  }</aside>`;
   return page(
-    mobile ? "Sign in to Crank" : "Connect your training account",
+    linking
+      ? "Link your rides"
+      : mobile
+      ? "Sign in to Crank"
+      : "Connect your training account",
     `${client}<p>${explanation}</p>
  <form method="post" action="/authorize"><input type="hidden" name="handle" value="${escape(
    handle
@@ -151,6 +158,17 @@ async function allowed(e: Bindings, r: AuthRequest) {
     !r.scope.includes("account")
   );
 }
+// Only a phone that already has the private credential can link the imported rider.
+// The browser gets a two-minute ticket, never the old account credential.
+async function beginOwnerSetup(e: Bindings) {
+  const setup = oidc.generateRandomState();
+  const issued = await e.DB.prepare(
+    "INSERT INTO owner_setup (id,ticket,expires) SELECT 1,?,unixepoch()+120 WHERE NOT EXISTS(SELECT 1 FROM identities WHERE rider='original') AND EXISTS(SELECT 1 FROM plans WHERE rider='original') ON CONFLICT(id) DO UPDATE SET ticket=excluded.ticket,consent=NULL,expires=excluded.expires"
+  )
+    .bind(await oidc.calculatePKCECodeChallenge(setup))
+    .run();
+  return issued.meta.changes ? setup : undefined;
+}
 async function authorize(req: Request, e: Bindings, api: OAuthHelpers) {
   if (req.method === "GET") {
     const request = await api.parseAuthRequest(req);
@@ -163,11 +181,31 @@ async function authorize(req: Request, e: Bindings, api: OAuthHelpers) {
       );
     const details = await api.describeConsent(request);
     const { handle, headers } = await api.beginConsent(request);
+    const setup = new URL(req.url).searchParams.get("setup");
+    if (setup) {
+      if (request.resource !== e.PUBLIC_ORIGIN + "/app") return json({}, 403);
+      const claimed = await e.DB.prepare(
+        "UPDATE owner_setup SET ticket=NULL,consent=?,expires=unixepoch()+600 WHERE ticket=? AND expires>unixepoch()"
+      )
+        .bind(
+          await oidc.calculatePKCECodeChallenge(handle),
+          await oidc.calculatePKCECodeChallenge(setup)
+        )
+        .run();
+      if (!claimed.meta.changes)
+        return page(
+          "Link expired",
+          "<p>Return to Crank Settings on your signed-in phone and tap Sign in again.</p>",
+          headers,
+          403
+        );
+    }
     return consent(
       details,
       request.resource === e.PUBLIC_ORIGIN + "/app",
       handle,
-      headers
+      headers,
+      Boolean(setup)
     );
   }
   if (req.method !== "POST" || req.headers.get("Origin") !== e.PUBLIC_ORIGIN)
@@ -184,7 +222,11 @@ async function authorize(req: Request, e: Bindings, api: OAuthHelpers) {
   const nonce = oidc.generateRandomNonce();
   const { state, headers } = await api.beginUpstream(approved.request, {
     headers: approved.headers,
-    data: { verifier, nonce },
+    data: {
+      verifier,
+      nonce,
+      consent: await oidc.calculatePKCECodeChallenge(handle),
+    },
   });
   const dest = new URL(as.authorization_endpoint!);
   if (dest.protocol !== "https:") throw Error();
@@ -204,6 +246,7 @@ async function complete(req: Request, e: Bindings, api: OAuthHelpers) {
   const { request, data, headers } = await api.finishUpstream<{
     verifier: string;
     nonce: string;
+    consent: string;
   }>(req);
   if (!(await allowed(e, request))) return json({}, 403);
   const url = new URL(req.url);
@@ -235,6 +278,16 @@ async function complete(req: Request, e: Bindings, api: OAuthHelpers) {
   );
   await oidc.validateApplicationLevelSignature(as, response);
   const claims = oidc.getValidatedIdTokenClaims(tokens)!;
+  if (request.resource === e.PUBLIC_ORIGIN + "/app") {
+    await e.DB.batch([
+      e.DB.prepare(
+        "INSERT OR IGNORE INTO identities (issuer,subject,rider) SELECT ?,?,'original' FROM owner_setup WHERE consent=? AND expires>unixepoch()"
+      ).bind(claims.iss, claims.sub, data.consent),
+      e.DB.prepare("DELETE FROM owner_setup WHERE consent=?").bind(
+        data.consent
+      ),
+    ]);
+  }
   const rider = await riderFor(e, claims.iss, claims.sub);
   if (!rider)
     return page(
@@ -285,8 +338,6 @@ async function route(req: Request, e: Bindings, ctx: ExecutionContext) {
   const origin = e.PUBLIC_ORIGIN;
   if (!origin || origin !== url.origin || url.protocol !== "https:")
     return json({ error: "Check the server address." }, 404);
-  const previous = legacy(req, e);
-  if (previous) return previous;
   const app = origin + "/app",
     mcp = origin + "/mcp";
   const auth = new OAuthAuthorizationServer<Bindings>({
@@ -301,6 +352,16 @@ async function route(req: Request, e: Bindings, ctx: ExecutionContext) {
     refreshTokenTTL: 90 * 86400,
   });
   const api = auth.getOAuthApi(e);
+  if (path === "/mobile-client" && req.method === "POST") {
+    if (!e.APP || req.headers.get("Authorization") !== "Bearer " + e.APP)
+      return json({}, 401);
+    return json({
+      clientId: await mobileClient(e, api),
+      setup: await beginOwnerSetup(e),
+    });
+  }
+  const previous = legacy(req, e);
+  if (previous) return previous;
   if (path === "/authorize") return authorize(req, e, api);
   if (path === "/callback") return complete(req, e, api);
   if (path === "/mobile-client" && req.method === "GET")
