@@ -1,179 +1,404 @@
-@file:Suppress("DEPRECATION","MissingPermission")
+@file:Suppress("DEPRECATION", "MissingPermission")
+
 package com.crank
+
 import android.app.*
 import android.bluetooth.*
 import android.bluetooth.le.*
 import android.content.*
-import android.os.*
-import android.view.*
-import android.widget.*
 import android.graphics.*
 import android.media.*
-import android.provider.Settings
 import android.net.Uri
-import org.json.*
-import java.io.File
+import android.os.*
+import android.provider.Settings
+import android.view.*
+import android.widget.*
 import com.facebook.react.*
 import com.facebook.react.bridge.*
 import com.facebook.react.uimanager.ViewManager
+import java.io.File
+import org.json.*
 
-class RidePackage:ReactPackage{
- override fun createNativeModules(c:ReactApplicationContext)=listOf(RideModule(c))
- override fun createViewManagers(c:ReactApplicationContext)=emptyList<ViewManager<*,*>>()
+class RidePackage : ReactPackage {
+    override fun createNativeModules(c: ReactApplicationContext) = listOf(RideModule(c))
+
+    override fun createViewManagers(c: ReactApplicationContext) = emptyList<ViewManager<*, *>>()
 }
-class RideModule(val ctx:ReactApplicationContext):ReactContextBaseJavaModule(ctx){
- override fun getName()="Ride"
- val handler=Handler(Looper.getMainLooper())
- val devices=mutableMapOf<String,JSONObject>()
- var scan:ScanCallback?=null
- @ReactMethod fun call(op:String,data:String,p:Promise){handler.post{
- try{
- val service=RideService.live
- val meta=File(ctx.filesDir,"current")
- val log=File(ctx.filesDir,"samples")
- var result="{}"
- when(op){
- "scan"->{
- val scanner=ctx.getSystemService(BluetoothManager::class.java).adapter.bluetoothLeScanner?:error("Turn Bluetooth on")
- scan?.let{scanner.stopScan(it)};devices.clear()
- val cb=object:ScanCallback(){
- override fun onScanResult(type:Int,r:ScanResult){
- val name=r.scanRecord?.deviceName?:r.device.name?:return
- val addr=r.device.address
- devices[addr]=JSONObject().put("id",addr).put("name",name)
- }
- }
- scan=cb;scanner.startScan(cb)
- handler.postDelayed({runCatching{scanner.stopScan(cb)}},12000)
- }
- "devices"->result=JSONArray(devices.values.toList()).toString()
- "overlay"->if(!Settings.canDrawOverlays(ctx))ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
- "start"->{
- check(service==null&&!meta.exists()){"Finish the previous ride first"}
- val intent=Intent(ctx,RideService::class.java).putExtra("config",data)
- if(Build.VERSION.SDK_INT>=26)ctx.startForegroundService(intent) else ctx.startService(intent)
- }
- "state"->result=service?.state()?.toString()?:if(meta.exists())"""{"done":true}""" else "{}"
- "result"->if(meta.exists())result=JSONObject(meta.readText()).put("samples",JSONArray(log.readLines().mapNotNull{runCatching{JSONArray(it)}.getOrNull()})).toString()
- "clear"->{if(service==null){meta.delete();log.delete()}}
- else->service?.action(op)
- }
- p.resolve(result)
- }catch(e:Exception){p.reject("ride",e.message,e)}
- }}
+
+class RideModule(val ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ctx) {
+    override fun getName() = "Ride"
+
+    val handler = Handler(Looper.getMainLooper())
+    val devices = mutableMapOf<String, JSONObject>()
+    var scan: ScanCallback? = null
+
+    @ReactMethod
+    fun call(op: String, data: String, p: Promise) {
+        handler.post {
+            try {
+                val service = RideService.live
+                val meta = File(ctx.filesDir, "current")
+                val log = File(ctx.filesDir, "samples")
+                var result = "{}"
+                when (op) {
+                    "scan" -> {
+                        val scanner =
+                            ctx.getSystemService(BluetoothManager::class.java)
+                                .adapter
+                                .bluetoothLeScanner ?: error("Turn Bluetooth on")
+                        scan?.let { scanner.stopScan(it) }
+                        devices.clear()
+                        val cb =
+                            object : ScanCallback() {
+                                override fun onScanResult(type: Int, r: ScanResult) {
+                                    val name =
+                                        r.scanRecord?.deviceName
+                                            ?: r.device.name
+                                            ?: ("Sensor · " + r.device.address.takeLast(5))
+                                    val addr = r.device.address
+                                    devices[addr] = JSONObject().put("id", addr).put("name", name)
+                                }
+                            }
+                        scan = cb
+                        scanner.startScan(cb)
+                        handler.postDelayed({ runCatching { scanner.stopScan(cb) } }, 12000)
+                    }
+                    "devices" -> result = JSONArray(devices.values.toList()).toString()
+                    "overlay" ->
+                        if (!Settings.canDrawOverlays(ctx))
+                            ctx.startActivity(
+                                Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:" + ctx.packageName),
+                                    )
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                    "start" -> {
+                        check(service == null && !meta.exists()) {
+                            "Finish the previous ride first"
+                        }
+                        val intent = Intent(ctx, RideService::class.java).putExtra("config", data)
+                        if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent)
+                        else ctx.startService(intent)
+                    }
+                    "state" ->
+                        result =
+                            service?.state()?.toString()
+                                ?: if (meta.exists()) """{"done":true}""" else "{}"
+                    "result" ->
+                        if (meta.exists())
+                            result =
+                                JSONObject(meta.readText())
+                                    .put(
+                                        "samples",
+                                        JSONArray(
+                                            log.readLines().mapNotNull {
+                                                runCatching { JSONArray(it) }.getOrNull()
+                                            }
+                                        ),
+                                    )
+                                    .toString()
+                    "clear" -> {
+                        if (service == null) {
+                            meta.delete()
+                            log.delete()
+                        }
+                    }
+                    else -> service?.action(op)
+                }
+                p.resolve(result)
+            } catch (e: Exception) {
+                p.reject("ride", e.message, e)
+            }
+        }
+    }
 }
-class RideService:Service(){
- companion object{var live:RideService?=null}
- override fun onBind(i:Intent?)=null
- val main=Handler(Looper.getMainLooper())
- val wm by lazy{getSystemService(WindowManager::class.java)}
- val wake by lazy{getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"crank:ride")}
- var pane:LinearLayout?=null
- lateinit var line:TextView
- lateinit var toggle:Button
- lateinit var config:JSONObject
- lateinit var steps:JSONArray
- var bike:Bike?=null;var strap:Bike?=null
- var paused=false;var sim=false;var notice=""
- var power=0;var rpm=0;var hr=0;var watts=0;var index=0;var at=0;var elapsed=0;var percent=100;var lap=0
- var origin=0L;var next=0L
- var tone:ToneGenerator?=null
- val trace=mutableListOf<Int>()
- val log by lazy{File(filesDir,"samples")}
- fun step()=steps.getJSONObject(index)
- fun duration()=step().getInt("seconds")
- fun state()=JSONObject().put("active",true).put("ftp",config.getInt("ftp")).put("name",config.getString("name")).put("steps",steps).put("power",power).put("hr",hr).put("rpm",rpm).put("target",watts).put("percent",percent).put("index",index).put("at",at).put("elapsed",elapsed).put("notice",notice).put("paused",paused).put("sim",sim).put("trace",JSONArray(trace))
- override fun onStartCommand(i:Intent?,flags:Int,startId:Int):Int{
- if(live!=null)return START_NOT_STICKY
- val nm=getSystemService(NotificationManager::class.java)
- if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(NotificationChannel("ride","Workout",NotificationManager.IMPORTANCE_LOW))
- val builder=if(Build.VERSION.SDK_INT>=26)Notification.Builder(this,"ride") else Notification.Builder(this)
- val pi=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
- startForeground(12,builder.setContentTitle("Crank · Ride active").setSmallIcon(android.R.drawable.ic_media_play).setContentIntent(pi).setOngoing(true).build())
- config=JSONObject(i!!.getStringExtra("config")!!)
- sim=config.getBoolean("sim");steps=config.getJSONArray("steps")
- log.writeText("");File(filesDir,"current").writeText(config.toString())
- live=this;wake.acquire(14*3600000L)
- tone=runCatching{ToneGenerator(AudioManager.STREAM_MUSIC,55)}.getOrNull()
- if(!sim){
- notice="Connecting to trainer…"
- bike=Bike(this,config.getString("trainer"),false).also{it.connect()}
- if(config.optString("strap").isNotEmpty())strap=Bike(this,config.getString("strap"),true).also{it.connect()}
- }
- main.post(loop)
- return START_NOT_STICKY
- }
- fun action(op:String){
- when(op){
- "pause"->{paused=!paused;if(!paused)notice="";next=0}
- "plus"->percent=minOf(150,percent+1)
- "minus"->percent=maxOf(50,percent-1)
- "skip"->{index++;lap++;at=0}
- "repeat"->{at=0;lap++}
- "extend"->step().put("seconds",duration()+60)
- "finish"->{finish();return}
- }
- if(index>=steps.length()){finish();return}
- update()
- }
- fun update(){
- val s=step();val ramp=s.optJSONArray("ramp")
- val pct=if(ramp==null)s.optDouble("ftp",0.0) else ramp.getDouble(0)+(ramp.getDouble(1)-ramp.getDouble(0))*at/maxOf(1,duration()-1)
- watts=if(paused||s.optBoolean("free"))0 else Math.round(s.optDouble("watts",config.getInt("ftp")*pct/100)*percent/100).toInt().coerceIn(1,1500)
- bike?.tick(watts);strap?.tick(0)
- if(sim){power=if(paused)0 else (if(watts==0)120 else watts)+(-4..4).random();rpm=if(paused)0 else 89;hr=100+power/5}
- }
- val loop=object:Runnable{
- override fun run(){
- val now=SystemClock.elapsedRealtime()
- update()
- if(!paused&&(sim||bike?.ready==true)&&now>=next){
- if(origin==0L){
- origin=now;config.put("started",System.currentTimeMillis());File(filesDir,"current").writeText(config.toString())
- }
- if(at>=duration()){
- index++;at=0;lap++
- if(index>=steps.length()){finish();return}
- update()
- }
- if(duration()-at<=3||at==0)tone?.startTone(if(at==0)ToneGenerator.TONE_PROP_ACK else ToneGenerator.TONE_PROP_BEEP,140)
- log.appendText("[${(now-origin+500)/1000},$power,$rpm,$hr,$watts,$lap]\n")
- trace.add(power);if(trace.size>600)trace.removeAt(0)
- at++;elapsed++;next=if(next==0L||now-next>1200)now+1000 else next+1000
- }
- overlay()
- main.postDelayed(this,200)
- }}
- fun overlay(){
- val show=config.optBoolean("mini")&&Settings.canDrawOverlays(this)&&!MainActivity.visible
- if(!show){pane?.let{wm.removeView(it)};pane=null;return}
- if(pane==null){
- val params=WindowManager.LayoutParams(-2,-2,if(Build.VERSION.SDK_INT>=26)2038 else 2002,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT)
- val panel=LinearLayout(this);panel.orientation=LinearLayout.VERTICAL;panel.setBackgroundColor(Color.rgb(21,26,36))
- line=TextView(this);line.setTextColor(Color.WHITE);line.textSize=17f;line.setPadding(25,16,25,8);panel.addView(line)
- var x=0f;var y=0f
- line.setOnTouchListener{_,e->
- if(e.action==MotionEvent.ACTION_DOWN){x=e.rawX-params.x;y=e.rawY-params.y}
- if(e.action==MotionEvent.ACTION_MOVE){params.x=(e.rawX-x).toInt();params.y=(e.rawY-y).toInt();wm.updateViewLayout(panel,params)}
- true}
- val row=LinearLayout(this);panel.addView(row)
- for((label,op) in listOf("−" to "minus","Ⅱ" to "pause","+" to "plus")){
- val b=Button(this);b.text=label;b.setOnClickListener{action(op)};row.addView(b);if(op=="pause")toggle=b
- }
- runCatching{wm.addView(panel,params);pane=panel}
- }
- val t=duration()-at
- line.text="  $power W     →  $watts W      %02d:%02d\n  ♥ $hr      $rpm rpm      $percent%%".format(t/60,t%60)
- toggle.text=if(paused)"▶" else "Ⅱ"
- }
- fun finish(){
- main.removeCallbacksAndMessages(null)
- bike?.tick(0);pane?.let{wm.removeView(it)};pane=null
- main.postDelayed({stopSelf()},350)
- }
- override fun onDestroy(){
- main.removeCallbacksAndMessages(null);pane?.let{wm.removeView(it)}
- tone?.release();bike?.close();strap?.close();if(wake.isHeld)wake.release()
- live=null;super.onDestroy()
- }
+
+class RideService : Service() {
+    companion object {
+        var live: RideService? = null
+    }
+
+    override fun onBind(i: Intent?) = null
+
+    val main = Handler(Looper.getMainLooper())
+    val wm by lazy { getSystemService(WindowManager::class.java) }
+    val wake by lazy {
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "crank:ride")
+    }
+    var pane: LinearLayout? = null
+    var ending = false
+    lateinit var line: TextView
+    lateinit var toggle: Button
+    lateinit var config: JSONObject
+    lateinit var steps: JSONArray
+    var bike: Bike? = null
+    var strap: Bike? = null
+    var paused = false
+    var sim = false
+    var notice = ""
+    var power = 0
+    var rpm = 0
+    var hr = 0
+    var watts = 0
+    var index = 0
+    var at = 0
+    var elapsed = 0
+    var percent = 100
+    var lap = 0
+    var origin = 0L
+    var next = 0L
+    var tone: ToneGenerator? = null
+    val trace = mutableListOf<Int>()
+    val log by lazy { File(filesDir, "samples") }
+
+    fun step() = steps.getJSONObject(index)
+
+    fun duration() = step().getInt("seconds")
+
+    fun state() =
+        JSONObject()
+            .put("active", true)
+            .put("ftp", config.getInt("ftp"))
+            .put("name", config.getString("name"))
+            .put("steps", steps)
+            .put("power", power)
+            .put("hr", hr)
+            .put("rpm", rpm)
+            .put("target", watts)
+            .put("percent", percent)
+            .put("index", index)
+            .put("at", at)
+            .put("elapsed", elapsed)
+            .put("notice", notice)
+            .put("paused", paused)
+            .put("sim", sim)
+            .put("trace", JSONArray(trace))
+
+    override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
+        if (live != null) return START_NOT_STICKY
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26)
+            nm.createNotificationChannel(
+                NotificationChannel("ride", "Workout", NotificationManager.IMPORTANCE_LOW)
+            )
+        val builder =
+            if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "ride")
+            else Notification.Builder(this)
+        val pi =
+            PendingIntent.getActivity(
+                this,
+                0,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+        startForeground(
+            12,
+            builder
+                .setContentTitle("Crank · Ride active")
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .build(),
+        )
+        config = JSONObject(i!!.getStringExtra("config")!!)
+        sim = config.getBoolean("sim")
+        steps = config.getJSONArray("steps")
+        log.writeText("")
+        File(filesDir, "current").writeText(config.toString())
+        live = this
+        wake.acquire(14 * 3600000L)
+        tone = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 55) }.getOrNull()
+        if (!sim) {
+            notice = "Connecting to trainer…"
+            bike = Bike(this, config.getString("trainer"), false).also { it.connect() }
+            if (config.optString("strap").isNotEmpty())
+                strap = Bike(this, config.getString("strap"), true).also { it.connect() }
+        }
+        main.post(loop)
+        return START_NOT_STICKY
+    }
+
+    fun action(op: String) {
+        if (ending) return
+        when (op) {
+            "pause" -> {
+                paused = !paused
+                if (!paused) notice = ""
+                next = 0
+            }
+            "plus" -> percent = minOf(150, percent + 1)
+            "minus" -> percent = maxOf(50, percent - 1)
+            "skip" -> {
+                index++
+                lap++
+                at = 0
+                next = 0
+            }
+            "repeat" -> {
+                at = 0
+                lap++
+            }
+            "extend" -> step().put("seconds", duration() + 60)
+            "finish" -> {
+                finish()
+                return
+            }
+        }
+        if (index >= steps.length()) {
+            finish()
+            return
+        }
+        update()
+    }
+
+    fun update(position: Int = at) {
+        val s = step()
+        val ramp = s.optJSONArray("ramp")
+        val pct =
+            if (ramp == null) s.optDouble("ftp", 0.0)
+            else
+                ramp.getDouble(0) +
+                    (ramp.getDouble(1) - ramp.getDouble(0)) * minOf(position, duration() - 1) /
+                        maxOf(1, duration() - 1)
+        watts =
+            if (paused || s.optBoolean("free")) 0
+            else
+                Math.round(s.optDouble("watts", config.getInt("ftp") * pct / 100) * percent / 100)
+                    .toInt()
+                    .coerceIn(1, 1500)
+        bike?.tick(watts)
+        strap?.tick(0)
+        if (sim) {
+            power = if (paused) 0 else (if (watts == 0) 120 else watts) + (-4..4).random()
+            rpm = if (paused) 0 else 89
+            hr = 100 + power / 5
+        }
+    }
+
+    val loop =
+        object : Runnable {
+            override fun run() {
+                val now = SystemClock.elapsedRealtime()
+                update(if (now < next) maxOf(0, at - 1) else at)
+                if (!paused && (sim || bike?.ready == true) && now >= next) {
+                    if (origin == 0L) {
+                        origin = now
+                        config.put("started", System.currentTimeMillis())
+                        File(filesDir, "current").writeText(config.toString())
+                    }
+                    if (at >= duration()) {
+                        index++
+                        at = 0
+                        lap++
+                        if (index >= steps.length()) {
+                            finish()
+                            return
+                        }
+                        update()
+                    }
+                    if (duration() - at <= 3 || at == 0)
+                        tone?.startTone(
+                            if (at == 0) ToneGenerator.TONE_PROP_ACK
+                            else ToneGenerator.TONE_PROP_BEEP,
+                            140,
+                        )
+                    log.appendText("[${(now-origin+500)/1000},$power,$rpm,$hr,$watts,$lap]\n")
+                    trace.add(power)
+                    if (trace.size > 600) trace.removeAt(0)
+                    at++
+                    elapsed++
+                    next = if (next == 0L || now - next > 1200) now + 1000 else next + 1000
+                }
+                overlay()
+                main.postDelayed(this, 200)
+            }
+        }
+
+    fun overlay() {
+        val show =
+            config.optBoolean("mini") && Settings.canDrawOverlays(this) && !MainActivity.visible
+        if (!show) {
+            pane?.let { wm.removeView(it) }
+            pane = null
+            return
+        }
+        if (pane == null) {
+            val params =
+                WindowManager.LayoutParams(
+                    -2,
+                    -2,
+                    if (Build.VERSION.SDK_INT >= 26) 2038 else 2002,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                    PixelFormat.TRANSLUCENT,
+                )
+            val panel = LinearLayout(this)
+            panel.orientation = LinearLayout.VERTICAL
+            panel.setBackgroundColor(Color.rgb(21, 26, 36))
+            line = TextView(this)
+            line.setTextColor(Color.WHITE)
+            line.textSize = 17f
+            line.setPadding(25, 16, 25, 8)
+            panel.addView(line)
+            var x = 0f
+            var y = 0f
+            line.setOnTouchListener { _, e ->
+                if (e.action == MotionEvent.ACTION_DOWN) {
+                    x = e.rawX - params.x
+                    y = e.rawY - params.y
+                }
+                if (e.action == MotionEvent.ACTION_MOVE) {
+                    params.x = (e.rawX - x).toInt()
+                    params.y = (e.rawY - y).toInt()
+                    wm.updateViewLayout(panel, params)
+                }
+                true
+            }
+            val row = LinearLayout(this)
+            panel.addView(row)
+            for ((label, op) in listOf("−" to "minus", "Ⅱ" to "pause", "+" to "plus")) {
+                val b = Button(this)
+                b.text = label
+                b.setBackgroundColor(
+                    if (op == "pause") Color.rgb(41, 101, 245) else Color.rgb(37, 44, 60)
+                )
+                b.setTextColor(Color.WHITE)
+                b.setOnClickListener { action(op) }
+                row.addView(b)
+                if (op == "pause") toggle = b
+            }
+            runCatching {
+                wm.addView(panel, params)
+                pane = panel
+            }
+        }
+        val t = maxOf(0, duration() - at)
+        line.text =
+            "  $power W     →  $watts W      %02d:%02d\n  ♥ $hr      $rpm rpm      $percent%%"
+                .format(t / 60, t % 60)
+        toggle.text = if (paused) "▶" else "Ⅱ"
+    }
+
+    fun finish() {
+        if (ending) return
+        ending = true
+        index = minOf(index, steps.length() - 1)
+        main.removeCallbacksAndMessages(null)
+        bike?.stopTrainer()
+        pane?.let { wm.removeView(it) }
+        pane = null
+        main.postDelayed({ stopSelf() }, 350)
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        pane?.let { wm.removeView(it) }
+        tone?.release()
+        bike?.close()
+        strap?.close()
+        if (wake.isHeld) wake.release()
+        live = null
+        super.onDestroy()
+    }
 }
