@@ -33,6 +33,16 @@ To add a connector address without breaking an installed app, keep `PUBLIC_ORIGI
 
 The second host serves only MCP and its discovery document. Sign-in still uses `PUBLIC_ORIGIN`. Before announcing a new address, check that `/.well-known/oauth-protected-resource/mcp` identifies the correct resource and that unauthenticated requests to `/mcp` return 401. Add the new URL as a separate connector named **Crank**. Verify that you can find an existing workout. Each address requires its own authorization. Existing grants keep working at their original address and can be revoked separately from Settings.
 
+### Using a Pages address
+
+A Cloudflare Pages project can provide a separate `https://YOUR-PROJECT.pages.dev/mcp` address in the same account. The Pages function forwards only the MCP endpoint and its discovery document to the existing Worker through a service binding. It needs no secrets or storage bindings.
+
+1. Create a direct upload Pages project in the same account as the Worker. Check the exact production hostname Cloudflare assigned.
+2. In `server/pages`, copy `wrangler.example.jsonc` to `wrangler.jsonc`. Set `name` to the Pages project name and `services[0].service` to the deployed Crank Worker name. Leave the binding name as `CRANK`.
+3. From `server/pages`, run `npx wrangler pages deploy --branch main` using the production branch of the Pages project. Only the `public` directory is uploaded.
+4. In `server/wrangler.local.jsonc`, set `vars.MCP_ORIGIN` to the production Pages origin. Deploy the backend from `server` using the command in step 3 of New installation. The Worker rejects requests from preview addresses.
+5. Run the discovery and sign-in checks above. The consent page opens on the original Worker address. Existing connectors keep their original URLs and may retain a saved display name.
+
 ## Clerk setup
 
 Create an application dedicated to Crank. In that application's OAuth applications, register a confidential client for the Worker, require PKCE, request the openid scope and use the exact HTTPS callback from step 2. Use the issuer and client ID from this OAuth application. Keep the OAuth client secret in the Worker secret store. Keep the Clerk backend secret out of the phone app. Verify the issuer and its endpoints against the discovery document before deploying.

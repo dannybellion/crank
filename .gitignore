@@ -18,3 +18,5 @@ mobile/deployment.local.ts
 .infisical.json
 .infisical.yaml
 mobile/android/clerk.local.properties
+
+/server/pages/wrangler.jsonc
