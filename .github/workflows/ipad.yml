@@ -1,0 +1,19 @@
+name: iPad build
+on: workflow_dispatch
+jobs:
+  compile:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --legacy-peer-deps
+        working-directory: mobile
+      - run: pod install
+        working-directory: mobile/ios
+      - run: |
+          set -o pipefail
+          xcodebuild -workspace Crank.xcworkspace -scheme Crank -configuration Debug -destination 'generic/platform=iOS Simulator' ONLY_ACTIVE_ARCH=YES ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build | tail -80
+        working-directory: mobile/ios

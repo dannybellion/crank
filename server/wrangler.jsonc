@@ -1,0 +1,6 @@
+{
+ "name":"crank-training","main":"index.ts","compatibility_date":"2026-10-01","compatibility_flags":["nodejs_compat"],
+ "d1_databases":[{"binding":"DB","database_name":"crank-training","database_id":"bfc24646-b159-4f13-9de1-dad82c6dcdce"}],
+ "r2_buckets":[{"binding":"FILES","bucket_name":"crank-training-rides"}],
+ "queues":{"producers":[{"binding":"SYNC","queue":"crank-sync"}],"consumers":[{"queue":"crank-sync","max_batch_size":1,"max_retries":5,"max_batch_timeout":2}]}
+}

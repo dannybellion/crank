@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+*.secret
+.env*
+.dev.vars
+*.jks
+*.apk
+*.log
+local.properties
