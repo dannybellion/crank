@@ -64,6 +64,12 @@ class RideModule(val ctx: ReactApplicationContext) : ReactContextBaseJavaModule(
                         handler.postDelayed({ runCatching { scanner.stopScan(cb) } }, 12000)
                     }
                     "devices" -> result = JSONArray(devices.values.toList()).toString()
+                    "overlayState" ->
+                        result = JSONObject().put("allowed", Settings.canDrawOverlays(ctx)).toString()
+                    "setOverlay" -> {
+                        service?.config?.put("mini", JSONObject(data).getBoolean("enabled"))
+                        service?.overlayFailed = false
+                    }
                     "overlay" ->
                         if (!Settings.canDrawOverlays(ctx))
                             ctx.startActivity(
@@ -136,6 +142,7 @@ class RideService : Service() {
         getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "crank:ride")
     }
+    var overlayFailed = false
     var pane: LinearLayout? = null
     var ending = false
     lateinit var line: LinearLayout
@@ -172,6 +179,8 @@ class RideService : Service() {
     fun state() =
         JSONObject()
             .put("active", true)
+            .put("mini", config.optBoolean("mini"))
+            .put("overlayFailed", overlayFailed)
             .put("ftp", config.getInt("ftp"))
             .put("name", config.getString("name"))
             .put("steps", steps)
@@ -334,14 +343,19 @@ class RideService : Service() {
             }
         }
 
+    private fun hideOverlay() {
+        pane?.let { runCatching { wm.removeView(it) } }
+        pane = null
+    }
+
     fun overlay() {
         val show =
             config.optBoolean("mini") && Settings.canDrawOverlays(this) && !MainActivity.visible
         if (!show) {
-            pane?.let { wm.removeView(it) }
-            pane = null
+            hideOverlay()
             return
         }
+        if (overlayFailed) return
         if (pane == null) {
             val params =
                 WindowManager.LayoutParams(
@@ -396,7 +410,10 @@ class RideService : Service() {
                 if (e.action == MotionEvent.ACTION_MOVE) {
                     params.x = (e.rawX - x).toInt()
                     params.y = (e.rawY - y).toInt()
-                    wm.updateViewLayout(panel, params)
+                    runCatching { wm.updateViewLayout(panel, params) }.onFailure {
+                        hideOverlay()
+                        overlayFailed = true
+                    }
                 }
                 true
             }
@@ -434,6 +451,9 @@ class RideService : Service() {
             runCatching {
                 wm.addView(panel, params)
                 pane = panel
+            }.onFailure {
+                overlayFailed = true
+                return
             }
         }
         val t = maxOf(0, duration() - at)
@@ -452,14 +472,13 @@ class RideService : Service() {
         index = minOf(index, steps.length() - 1)
         main.removeCallbacksAndMessages(null)
         bike?.stopTrainer()
-        pane?.let { wm.removeView(it) }
-        pane = null
+        hideOverlay()
         main.postDelayed({ stopSelf() }, 350)
     }
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
-        pane?.let { wm.removeView(it) }
+        hideOverlay()
         tone?.release()
         bike?.close()
         strap?.close()

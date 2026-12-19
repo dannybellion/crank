@@ -23,8 +23,9 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 import Store from '@react-native-async-storage/async-storage';
-import {Account, SignInRequired, recordingKey} from './account';
+import { Account, SignInRequired, recordingKey } from './account';
 import {
+  PictureInPicture2,
   CalendarDays,
   Layers,
   Settings2,
@@ -169,7 +170,46 @@ async function permissions() {
     await PermissionsAndroid.request(p.POST_NOTIFICATIONS);
 }
 const notify = (e: any) => Alert.alert('Crank', e.message ?? String(e));
-function Player({ r }: { r: any }) {
+function Player({
+  r,
+  allowed,
+  setMini,
+}: {
+  r: any;
+  allowed: boolean;
+  setMini: (enabled: boolean) => void;
+}) {
+  const miniReady = r.mini && allowed && !r.overlayFailed;
+  const showMini = () =>
+    Alert.alert(
+      'Floating player',
+      r.overlayFailed
+        ? 'Android couldn’t open the player. Retry and switch apps again.'
+        : miniReady
+        ? 'The player appears when you leave Crank.'
+        : allowed
+        ? 'Show power, time and ride controls over other apps.'
+        : 'Choose Crank in Android settings and allow display over other apps. Then return to your ride.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        ...(!miniReady
+          ? [
+              {
+                text: !allowed
+                  ? 'Open settings'
+                  : r.overlayFailed
+                  ? 'Retry'
+                  : 'Turn on',
+                onPress: () => setMini(true),
+              },
+            ]
+          : []),
+        ...(r.mini
+          ? [{ text: 'Turn off', onPress: () => setMini(false) }]
+          : []),
+      ],
+    );
+
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const available = height - insets.top - insets.bottom;
@@ -284,23 +324,40 @@ function Player({ r }: { r: any }) {
       {stat('Heart rate', r.hr || '—', 'bpm')}
     </View>
   );
-  const control = (op: string, Icon: any, hint: string) => (
+  const padding = small ? 14 : width > 980 ? 44 : 20;
+  const rowWidth = Math.min(
+    580,
+    (width - insets.left - insets.right - 2 * padding) *
+      (horizontal ? 0.65 : 1),
+  );
+  const stacked = rowWidth < 316;
+  const actionWidth = stacked
+    ? (rowWidth - 12) / 3
+    : (rowWidth - 48 - 18 - 10) / 5;
+  const actionHeight = small ? 48 : 56;
+  const cue = r.notice || (r.paused ? 'Ready when you are' : s.message);
+  const cadence = !r.notice && !r.paused && s.cadence;
+  const control = (op: string, Icon: any, hint: string, intensity = false) => (
     <Pressable
       accessibilityLabel={hint}
       accessibilityRole="button"
       onPress={act(op)}
       style={({ pressed }) => ({
-        opacity: pressed ? 0.5 : 1,
-        minWidth: 43,
-        height: small ? 40 : 46,
+        width:
+          intensity && stacked
+            ? (rowWidth - 48) / 2
+            : actionWidth + (op === 'extend' && !stacked ? 10 : 0),
+        height: actionHeight,
+        backgroundColor: pressed ? raised : intensity ? 'transparent' : panel,
+        borderRadius: 13,
         alignItems: 'center',
         justifyContent: 'center',
       })}
     >
       {Icon ? (
-        <Icon strokeWidth={1.8} color={text} size={19} />
+        <Icon strokeWidth={2} color={white} size={24} />
       ) : (
-        <T b c={text}>
+        <T b c={white} size={15} lines={1} fixed>
           +1 min
         </T>
       )}
@@ -310,7 +367,7 @@ function Player({ r }: { r: any }) {
     <ScrollView
       bounces={false}
       contentContainerStyle={{
-        paddingHorizontal: small ? 14 : width > 980 ? 44 : 20,
+        paddingHorizontal: padding,
         paddingVertical: small ? 4 : available < 735 ? 10 : 16,
         gap: small ? 5 : available < 735 ? 9 : 14,
         flexGrow: 1,
@@ -340,6 +397,20 @@ function Player({ r }: { r: any }) {
             label(r.sim ? 'Sim' : s.free ? 'Free' : 'ERG', blue)
           )}
         </View>
+        {android && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Floating player"
+            hitSlop={8}
+            onPress={showMini}
+            style={{ paddingHorizontal: 12, paddingVertical: 5 }}
+          >
+            <PictureInPicture2
+              size={21}
+              color={miniReady ? blue : r.mini ? red : muted}
+            />
+          </Pressable>
+        )}
         <Pressable
           hitSlop={9}
           onPress={confirm}
@@ -436,39 +507,30 @@ function Player({ r }: { r: any }) {
         {horizontal && aux}
       </View>
       {!horizontal && aux}
-      <View style={{ gap: small ? 1 : 4, minHeight: small ? 39 : 67 }}>
+      <View style={{ gap: small ? 1 : 5 }}>
         <View style={css.space}>
           {label(
             waiting
               ? 'Connecting'
               : r.paused
               ? 'Paused'
-              : 'Interval  ' + pad(r.index + 1) + ' / ' + pad(r.steps.length),
+              : 'Interval  ' + (r.index + 1) + ' / ' + r.steps.length,
             blue,
           )}
           <T size={12} c={muted}>
             {clock(r.elapsed)} elapsed
           </T>
         </View>
-        <View
-          style={{
-            flexDirection: small ? 'row' : 'column',
-            gap: small ? 14 : 3,
-            alignItems: small ? 'center' : 'stretch',
-          }}
-        >
-          <T b size={small ? 14 : 17} lines={2} style={{ flexShrink: 1 }}>
-            {r.notice ||
-              (r.paused
-                ? 'Ready when you are'
-                : s.message || 'Hold a smooth cadence')}
+        {!!cue && (
+          <T b size={small ? 14 : 17} lines={2}>
+            {cue}
           </T>
-          {!r.notice && s.cadence && !r.paused && (
-            <T size={small ? 12 : 14} c={muted}>
-              Aim for {s.cadence.join('–')} rpm
-            </T>
-          )}
-        </View>
+        )}
+        {!!cadence && (
+          <T size={small ? 12 : 14} c={muted}>
+            Aim for {cadence.join('–')} rpm
+          </T>
+        )}
       </View>
       <View style={{ gap: 7 }}>
         <Chart
@@ -515,26 +577,30 @@ function Player({ r }: { r: any }) {
         <View
           style={{
             ...css.space,
-            width: horizontal ? '62%' : '100%',
-            paddingRight: 3,
-            maxWidth: 580,
+            width: rowWidth,
+            flexWrap: 'wrap',
+            rowGap: 6,
           }}
         >
           <View
             style={{
               ...css.row,
-              gap: 2,
+              gap: 0,
               borderRadius: 13,
               backgroundColor: panel,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: edge,
             }}
           >
-            {control('minus', Minus, 'Lower intensity')}
-            <T b lines={1} style={{ minWidth: 43, textAlign: 'center' }}>
+            {control('minus', Minus, 'Lower intensity', true)}
+            <T
+              b
+              size={16}
+              fixed
+              lines={1}
+              style={{ width: 48, textAlign: 'center' }}
+            >
               {r.percent}%
             </T>
-            {control('plus', Plus, 'Raise intensity')}
+            {control('plus', Plus, 'Raise intensity', true)}
           </View>
           {control('repeat', RotateCcw, 'Restart interval')}
           {control('extend', null, 'Add one minute')}
@@ -553,7 +619,7 @@ function Player({ r }: { r: any }) {
           on={waiting ? showTrainer : act('pause')}
           style={{
             width: horizontal ? '30%' : '100%',
-            height: small ? 42 : 54,
+            height: actionHeight,
             maxWidth: horizontal ? 330 : 580,
           }}
         />
@@ -561,12 +627,22 @@ function Player({ r }: { r: any }) {
     </ScrollView>
   );
 }
-type Connection = {id:string;host:string;created:number};
-function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=>void}) {
-  const request=account.request.bind(account);
-  const cacheKey=account.key('cache'), devicesKey=account.key('devices'), pendingPrefix=account.key('ride:');
-  const [connections,setConnections]=useState<Connection[]|null>(null);
-  const [loaded,setLoaded]=useState(false);
+type Connection = { id: string; host: string; created: number };
+function Home({
+  account,
+  login,
+  logout,
+}: {
+  account: Account;
+  login: () => void;
+  logout: () => void;
+}) {
+  const request = account.request.bind(account);
+  const cacheKey = account.key('cache'),
+    devicesKey = account.key('devices'),
+    pendingPrefix = account.key('ride:');
+  const [connections, setConnections] = useState<Connection[] | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   const { width } = useWindowDimensions(),
     wide = width > 700,
@@ -585,7 +661,6 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
     [live, setLive] = useState<any>(),
     [summary, show] = useState<any>();
   const [ftp, setFtp] = useState(''),
-
     [key, setKey] = useState(''),
     [devices, setDevices] = useState<any[]>([]),
     [scanning, scan] = useState(false),
@@ -597,6 +672,23 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
     });
   const [busy, setBusy] = useState(false),
     [move, setMove] = useState(false);
+  const [overlayAllowed, setOverlayAllowed] = useState(false);
+  function checkOverlay() {
+    if (android)
+      call('overlayState')
+        .then(r => setOverlayAllowed(!!r.allowed))
+        .catch(() => setOverlayAllowed(false));
+  }
+  async function setMini(enabled: boolean) {
+    try {
+      await call('setOverlay', { enabled });
+      options({ mini: enabled });
+      if (enabled) await call('overlay');
+      checkOverlay();
+    } catch (error) {
+      notify(error);
+    }
+  }
   const saving = useRef(false),
     refreshing = useRef(false);
   const options = (v: any) => {
@@ -622,17 +714,17 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
         pending.map(async id => JSON.parse((await Store.getItem(id))!)),
       );
 
-        for (const item of local) {
-          await request('ride', item);
-          await Store.removeItem(pendingPrefix + item.id);
-        }
-        const state = await request('state');
-        apply(state);
-        await Store.setItem(cacheKey, JSON.stringify(state));
-        setStatus('Synced');
+      for (const item of local) {
+        await request('ride', item);
+        await Store.removeItem(pendingPrefix + item.id);
+      }
+      const state = await request('state');
+      apply(state);
+      await Store.setItem(cacheKey, JSON.stringify(state));
+      setStatus('Synced');
       setLoaded(true);
     } catch (error) {
-      setStatus(error instanceof SignInRequired?'Sign in again':'Offline');
+      setStatus(error instanceof SignInRequired ? 'Sign in again' : 'Offline');
     } finally {
       const pending = (await Store.getAllKeys()).filter(k =>
         k.startsWith(pendingPrefix),
@@ -673,9 +765,13 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
       if (o) setOpts(JSON.parse(o));
       await refresh();
     }
+    checkOverlay();
     init().catch(notify);
     const sub = AppState.addEventListener('change', v => {
-      if (v === 'active') refresh();
+      if (v === 'active') {
+        checkOverlay();
+        refresh();
+      }
     });
     const sync = setInterval(() => {
       if (AppState.currentState === 'active') refresh();
@@ -689,12 +785,12 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
           saving.current = true;
           const ride = await call('result');
           if (ride.samples?.length) {
-            const key=recordingKey(ride);
-            await Store.setItem(key,JSON.stringify(ride));
-            if(key===pendingPrefix+ride.id){
-            home(0);
-            show(ride);
-            setDay(date(new Date(ride.started)));
+            const key = recordingKey(ride);
+            await Store.setItem(key, JSON.stringify(ride));
+            if (key === pendingPrefix + ride.id) {
+              home(0);
+              show(ride);
+              setDay(date(new Date(ride.started)));
             }
           }
           await call('clear');
@@ -715,15 +811,22 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
       sub.remove();
     };
   }, []);
-  async function loadConnections(){
-    try {setConnections(await request('connections'));}
-    catch(error){notify(error);}
+  async function loadConnections() {
+    try {
+      setConnections(await request('connections'));
+    } catch (error) {
+      notify(error);
+    }
   }
-  function signOut(){
-    Alert.alert('Sign out of Crank?', 'Unsent rides stay on this device until you sign back in to this account.',[
-      {text:'Cancel',style:'cancel'},
-      {text:'Sign out',onPress:logout},
-    ]);
+  function signOut() {
+    Alert.alert(
+      'Sign out of Crank?',
+      'Unsent rides stay on this device until you sign back in to this account.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Sign out', onPress: logout },
+      ],
+    );
   }
   async function change(c: any) {
     try {
@@ -746,7 +849,7 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
       const started = Date.now();
       await call('start', {
         ...opts,
-        owner:account.prefix,
+        owner: account.prefix,
         steps: chosen!.steps,
         ftp: plan.ftp,
         name: chosen!.name,
@@ -787,12 +890,28 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
     });
     return () => sub.remove();
   }, [page, summary, tab, live, chosen, move]);
-  if (live) return <Player r={live} />;
-  if(!loaded)return <View style={{...css.grow,padding:26,justifyContent:'center',gap:18}}>
-    <Logo/>
-    <T b size={22}>{busy?'Loading your calendar…':'Connect to load your workouts'}</T>
-    {!busy && <><Btn title={status==='Sign in again'?'Sign in':'Try again'} on={status==='Sign in again'?login:refresh}/><Btn title="Sign out" on={signOut}/></>}
-  </View>;
+  if (live)
+    return <Player r={live} allowed={overlayAllowed} setMini={setMini} />;
+  if (!loaded)
+    return (
+      <View
+        style={{ ...css.grow, padding: 26, justifyContent: 'center', gap: 18 }}
+      >
+        <Logo />
+        <T b size={22}>
+          {busy ? 'Loading your calendar…' : 'Connect to load your workouts'}
+        </T>
+        {!busy && (
+          <>
+            <Btn
+              title={status === 'Sign in again' ? 'Sign in' : 'Try again'}
+              on={status === 'Sign in again' ? login : refresh}
+            />
+            <Btn title="Sign out" on={signOut} />
+          </>
+        )}
+      </View>
+    );
   const f = plan.ftp;
   const open = (w: Workout, s?: Session) => {
     choose(w);
@@ -1059,8 +1178,8 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
         trackColor={{ false: edge, true: '#516889' }}
         thumbColor={android ? (opts[k] ? accent : muted) : undefined}
         onValueChange={v => {
-          options({ [k]: v });
-          if (k === 'mini' && v) call('overlay').catch(notify);
+          if (k === 'mini') setMini(v);
+          else options({ [k]: v });
         }}
       />
     </View>
@@ -1088,6 +1207,18 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
     <View style={css.card}>
       {toggle('Simulated ride', 'sim')}
       {android && toggle('Floating player', 'mini')}
+      {android &&
+        opts.mini &&
+        (overlayAllowed ? (
+          <T c={muted}>Appears over other apps during a ride.</T>
+        ) : (
+          <>
+            <T c={text}>
+              Permission needed. Select Crank and allow display over other apps.
+            </T>
+            <Btn title="Open Android settings" on={() => setMini(true)} />
+          </>
+        ))}
       {label('Trainer · Bluetooth')}
       {selectedDevice('trainer')}
       {label('Heart rate')}
@@ -1360,7 +1491,7 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
           </>
         )}
         <View style={{ marginTop: 8, gap: 13 }}>
-          {label('Intervals  /  ' + pad(chosen.steps.length))}
+          {label('Intervals  /  ' + chosen.steps.length)}
           {chosen.steps.map((s, i) => {
             const a = target(s, f, 0),
               b = target(s, f, s.seconds);
@@ -1378,7 +1509,7 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
                 ]}
               >
                 <T c={muted} size={12}>
-                  {pad(i + 1)}
+                  {i + 1}
                 </T>
                 <View
                   style={{
@@ -1488,29 +1619,52 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
         </View>
         {deviceSettings}
         <View style={css.card}>
-          {label('Account · '+status)}
-          <T>Rider {account.rider.slice(0,8)}</T>
-          {account.legacy || status==='Sign in again' ? (
+          {label('Account · ' + status)}
+          <T>Rider {account.rider.slice(0, 8)}</T>
+          {account.legacy || status === 'Sign in again' ? (
             <>
               <T>Sign in to keep syncing your workouts and rides.</T>
-              <Btn title="Sign in" on={login} primary/>
+              <Btn title="Sign in" on={login} primary />
             </>
-          ): (
+          ) : (
             <>
               <Btn title="Connected apps" on={loadConnections} />
-              {connections?.length===0 && <T c={muted}>No training apps connected.</T>}
-              {connections?.map(c=>(
+              {connections?.length === 0 && (
+                <T c={muted}>No training apps connected.</T>
+              )}
+              {connections?.map(c => (
                 <View style={css.space} key={c.id}>
-                  <View style={css.grow}><T b>{c.host}</T><T c={muted} size={12}>{new Date(c.created*1000).toLocaleDateString()}</T></View>
-                  <Btn small title="Revoke" on={()=>Alert.alert('Revoke access?',c.host+' will lose access to your training data.',[
-                    {text:'Cancel',style:'cancel'},
-                    {text:'Revoke',onPress:()=>request('connections',{id:c.id}).then(loadConnections).catch(notify)},
-                  ])}/>
+                  <View style={css.grow}>
+                    <T b>{c.host}</T>
+                    <T c={muted} size={12}>
+                      {new Date(c.created * 1000).toLocaleDateString()}
+                    </T>
+                  </View>
+                  <Btn
+                    small
+                    title="Revoke"
+                    on={() =>
+                      Alert.alert(
+                        'Revoke access?',
+                        c.host + ' will lose access to your training data.',
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Revoke',
+                            onPress: () =>
+                              request('connections', { id: c.id })
+                                .then(loadConnections)
+                                .catch(notify),
+                          },
+                        ],
+                      )
+                    }
+                  />
                 </View>
               ))}
             </>
           )}
-          <Btn title="Sign out" on={signOut}/>
+          <Btn title="Sign out" on={signOut} />
         </View>
         <View style={css.card}>
           {label(
@@ -1644,51 +1798,108 @@ function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=
     </View>
   );
 }
-function Rider(){
-  const [account,setAccount]=useState<Account|null>();
-  const [busy,setBusy]=useState(false);
-  const [message,setMessage]=useState('');
-  const [generation,setGeneration]=useState(0);
-  useEffect(()=>{
-    Account.restore().then(setAccount).catch(()=>{setMessage('Could not open your saved sign-in.');setAccount(null);});
-  },[]);
-  async function change(signOut=false){
-    if(busy)return;
+function Rider() {
+  const [account, setAccount] = useState<Account | null>();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [generation, setGeneration] = useState(0);
+  useEffect(() => {
+    Account.restore()
+      .then(setAccount)
+      .catch(() => {
+        setMessage('Could not open your saved sign-in.');
+        setAccount(null);
+      });
+  }, []);
+  async function change(signOut = false) {
+    if (busy) return;
     setBusy(true);
     setMessage('');
-    try{
-      const native=await call('state');
-      if(account && (native.active||native.done))throw Error('Finish saving the current ride first.');
-      if(signOut){
+    try {
+      const native = await call('state');
+      if (account && (native.active || native.done))
+        throw Error('Finish saving the current ride first.');
+      if (signOut) {
         await account?.signOut();
         setAccount(null);
-      }else{
-        const next=await Account.signIn(account||undefined);
+      } else {
+        const next = await Account.signIn(account || undefined);
         setAccount(next);
       }
-      setGeneration(n=>n+1);
-    }catch(error:any){
-      const detail=error.message?.startsWith('This is a different rider')||error.message?.startsWith('Finish saving')||error.message?.startsWith('Set your Crank')?error.message:
-        signOut?'Could not sign out. Please try again.':'Sign-in did not finish. Check your connection and try again.';
-      if(account)Alert.alert('Crank',detail);
+      setGeneration(n => n + 1);
+    } catch (error: any) {
+      const detail =
+        error.message?.startsWith('This is a different rider') ||
+        error.message?.startsWith('Finish saving') ||
+        error.message?.startsWith('Set your Crank')
+          ? error.message
+          : signOut
+          ? 'Could not sign out. Please try again.'
+          : 'Sign-in did not finish. Check your connection and try again.';
+      if (account) Alert.alert('Crank', detail);
       else setMessage(detail);
-    }finally{setBusy(false);}
+    } finally {
+      setBusy(false);
+    }
   }
-  if(account===undefined)return <View style={{...css.grow,alignItems:'center',justifyContent:'center'}}><Logo/></View>;
-  if(account)return <Home key={generation} account={account} login={()=>change()} logout={()=>change(true)}/>;
-  return <ScrollView contentContainerStyle={{flexGrow:1,padding:26,justifyContent:'space-between',width:'100%',maxWidth:510,alignSelf:'center',gap:40}}>
-    <Logo/>
-    <View style={{gap:12}}>
-      <Chart w={initial.workouts[1]} mini height={70} accent={blue} f={200}/>
-      <T display size={50} lines={2} style={{lineHeight:52,marginTop:12}}>SIGN IN TO RIDE</T>
-      <T size={16} c={muted}>Sign in to bring your workouts, calendar and ride history to this device. Once synced, you can ride offline.</T>
-    </View>
-    <View style={{gap:14}}>
-      {!!message && <T c={red}>{message}</T>}
-      <Btn primary title={busy?'Signing in…':'Sign in to Crank'} on={()=>change()}/>
-      <T c={muted} size={12} style={{textAlign:'center'}}>Sign-in opens in your browser.</T>
-    </View>
-  </ScrollView>;
+  if (account === undefined)
+    return (
+      <View
+        style={{ ...css.grow, alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Logo />
+      </View>
+    );
+  if (account)
+    return (
+      <Home
+        key={generation}
+        account={account}
+        login={() => change()}
+        logout={() => change(true)}
+      />
+    );
+  return (
+    <ScrollView
+      contentContainerStyle={{
+        flexGrow: 1,
+        padding: 26,
+        justifyContent: 'space-between',
+        width: '100%',
+        maxWidth: 510,
+        alignSelf: 'center',
+        gap: 40,
+      }}
+    >
+      <Logo />
+      <View style={{ gap: 12 }}>
+        <Chart w={initial.workouts[1]} mini height={70} accent={blue} f={200} />
+        <T
+          display
+          size={50}
+          lines={2}
+          style={{ lineHeight: 52, marginTop: 12 }}
+        >
+          SIGN IN TO RIDE
+        </T>
+        <T size={16} c={muted}>
+          Sign in to bring your workouts, calendar and ride history to this
+          device. Once synced, you can ride offline.
+        </T>
+      </View>
+      <View style={{ gap: 14 }}>
+        {!!message && <T c={red}>{message}</T>}
+        <Btn
+          primary
+          title={busy ? 'Signing in…' : 'Sign in to Crank'}
+          on={() => change()}
+        />
+        <T c={muted} size={12} style={{ textAlign: 'center' }}>
+          Sign-in opens in your browser.
+        </T>
+      </View>
+    </ScrollView>
+  );
 }
 export default function App() {
   return (

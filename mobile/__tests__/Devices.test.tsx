@@ -22,12 +22,14 @@ jest.mock('react-native-keychain', () => ({
 }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaProvider: 'Provider',
+  useSafeAreaInsets: () => ({ left: 0, right: 0, top: 0, bottom: 0 }),
   SafeAreaView: 'SafeAreaView',
 }));
 jest.mock('react-native-svg', () => ({
   __esModule: true,
   default: 'Svg',
   Path: 'Path',
+  Polyline: 'Polyline',
   Defs: 'Defs',
   Rect: 'Rect',
   Stop: 'Stop',
@@ -134,4 +136,53 @@ it('shows a saved trainer after scanning again and explains simulation', async (
   expect(texts()).toContain('Simulated rides skip Bluetooth.');
   await press(button('Turn off simulation')!);
   expect(texts()).toContain('Connects when you start a ride.');
+});
+
+it('shows a plain interval count, preserves real cues and sends the right ride actions', async () => {
+  const step = { seconds: 120, ftp: 70 };
+  const ride = {
+    active: true,
+    index: 2,
+    steps: [step, step, step, step],
+    at: 10,
+    elapsed: 250,
+    ftp: 260,
+    percent: 100,
+    target: 182,
+    power: 181,
+    hr: 123,
+    rpm: 88,
+    sim: true,
+    name: 'Zone 2',
+    notice: '',
+  };
+  const call = jest.fn(async (op: string) =>
+    JSON.stringify(op === 'state' ? ride : {}),
+  );
+  NativeModules.Ride.call = call;
+  const tick = async () =>
+    act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+  await tick();
+  expect(texts()).toContain('INTERVAL  3 / 4');
+  expect(texts()).not.toContain('Hold a smooth cadence');
+  expect(texts()).toContain('01:50');
+  for (const [title, op] of [
+    ['Lower intensity', 'minus'],
+    ['Raise intensity', 'plus'],
+    ['Restart interval', 'repeat'],
+    ['Add one minute', 'extend'],
+    ['Skip interval', 'skip'],
+  ]) {
+    await press(button(title)!);
+    expect(call).toHaveBeenCalledWith(op, '{}');
+  }
+  Object.assign(step, { message: 'Stay seated' });
+  await tick();
+  expect(texts()).toContain('Stay seated');
+  ride.notice = 'Trainer disconnected';
+  await tick();
+  expect(texts()).toContain('Trainer disconnected');
+  expect(texts()).not.toContain('Stay seated');
 });
