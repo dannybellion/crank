@@ -468,6 +468,8 @@ it('opens a planned workout and a recorded ride straight from the same calendar 
     )[0];
   expect(item('Easy spin').props.accessibilityLabel).toContain('160 W avg');
   expect(item('Easy spin').props.accessibilityLabel).toContain('Completed');
+  expect(item('Easy spin').props.onLongPress).toBeUndefined();
+  expect(item(workout.name).props.onLongPress).toEqual(expect.any(Function));
   expect(texts()).not.toContain('COMPLETED');
   await press(item(workout.name));
   expect(button('Reschedule')).toBeDefined();
@@ -578,4 +580,32 @@ it('keeps every day and the Thursday workout visible after choosing Saturday', a
   expect(button('Show earlier days')).toBeUndefined();
   await press(button('Plan for ' + pretty('2026-12-25'))!);
   expect(texts()).toContain(pretty('2026-12-25'));
+});
+
+it('drills into an intensity and clears a search without losing the group', async () => {
+  await press(
+    app.root
+      .findAllByProps({ accessibilityRole: 'tab' })
+      .filter(x => x.props.onPress)[1],
+  );
+  const search = async (query: string) => {
+    const field = app.root
+      .findAllByProps({ accessibilityLabel: 'Search workouts' })
+      .find(n => n.props.onChangeText)!;
+    await act(async () => field.props.onChangeText(query));
+  };
+  expect(button('Anaerobic')?.props.disabled).toBe(true);
+  expect(texts()).not.toContain('STEADY MILES');
+  await press(button('Endurance')!);
+  expect(texts()).toContain('STEADY MILES');
+  await search('sweet');
+  expect(texts()).toContain('No workouts match your search.');
+  await press(button('Clear search')!);
+  expect(texts()).toContain('STEADY MILES');
+  await press(button('All intensities')!);
+  await search('vo2');
+  expect(texts()).toContain('VO₂ MAX');
+  expect(texts()).not.toContain('STEADY MILES');
+  await press(button('Clear search')!);
+  expect(button('Endurance')).toBeDefined();
 });

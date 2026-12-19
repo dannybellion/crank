@@ -4,6 +4,7 @@ import {
   date,
   parse,
   weekOf,
+  withSessionDate,
   indexCalendar,
   rideMetrics,
   duration,
@@ -69,4 +70,16 @@ test('ride previews use measured watts and recorded FTP, even on long rides', ()
   expect(metrics.watts.every(w => w === 240)).toBe(true);
   expect(duration(2172)).toBe('36:12');
   expect(duration(3672)).toBe('1:01:12');
+});
+
+test('moving a scheduled ride onto another workout preserves both sessions and recorded history', () => {
+  const next = withSessionDate(plan, 's2', '2027-01-04');
+  expect(plan.sessions[2].date).toBe(today);
+  const calendar = indexCalendar(next, [real, sim]);
+  expect(calendar.get('2027-01-04')!.sessions.map(s => s.id)).toEqual([
+    's2',
+    's4',
+  ]);
+  expect(calendar.get(today)!.sessions).toHaveLength(0);
+  expect(calendar.get(today)!.rides).toHaveLength(2);
 });

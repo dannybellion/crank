@@ -48,8 +48,16 @@ import {
   CalendarPlus,
 } from 'lucide-react-native';
 import Chart from './Chart';
+import Library from './Library';
+import type { LibraryFilter } from './catalog';
 import Agenda, { MonthPicker } from './Agenda';
-import { date, pretty, indexCalendar, rideMetrics } from './calendar';
+import {
+  date,
+  pretty,
+  indexCalendar,
+  rideMetrics,
+  withSessionDate,
+} from './calendar';
 import { initial, stats, target, Workout, Plan, Session } from './training';
 import {
   bg,
@@ -641,6 +649,7 @@ function Home({
 
   const { width } = useWindowDimensions(),
     wide = width > 700;
+  const [library, browse] = useState<LibraryFilter>({ query: '' });
   const [tab, setTab] = useState(0),
     [day, setDay] = useState(date());
   const [plan, setPlan] = useState<Plan>(initial),
@@ -850,11 +859,15 @@ function Home({
       ],
     );
   }
-  async function change(c: any) {
+  async function change(c: any, returnHome = true) {
     try {
-      await request('plan', { version, changes: [c] });
+      const saved = await request('plan', { version, changes: [c] });
+      if (c.action === 'move') {
+        setVersion(saved.version);
+        setPlan(current => withSessionDate(current, c.session, c.date));
+      }
       await refresh();
-      home(0);
+      if (returnHome) home(0);
     } catch (e) {
       notify(e);
     }
@@ -922,12 +935,14 @@ function Home({
       if (move) setMove(false);
       else if (page === 'devices' && chosen) setPage('detail');
       else if (page || summary) home(tab);
+      else if (tab === 1 && library.query) browse({ ...library, query: '' });
+      else if (tab === 1 && library.group) browse({ query: '' });
       else if (tab !== 0) home(0);
       else return false;
       return true;
     });
     return () => sub.remove();
-  }, [page, summary, tab, live, chosen, move, home]);
+  }, [page, summary, tab, live, chosen, move, home, library]);
   if (live)
     return <Player r={live} allowed={overlayAllowed} setMini={setMini} />;
   if (gate === 'login' || (loaded && gate === 'link'))
@@ -999,15 +1014,6 @@ function Home({
     pick(s);
     setPage('detail');
   };
-  const card = (w: Workout, s?: Session, large = false) => (
-    <Poster
-      key={s?.id || w.id}
-      w={w}
-      f={f}
-      large={large}
-      on={() => open(w, s)}
-    />
-  );
   const toggle = (name: string, k: string) => (
     <View style={css.space}>
       <T size={16}>{name}</T>
@@ -1386,6 +1392,9 @@ function Home({
         online={status === 'Synced'}
         fetchRide={fetchRide}
         cacheKey={account.key('previews')}
+        moveSession={(id, destination) =>
+          change({ action: 'move', session: id, date: destination }, false)
+        }
         planOn={d => {
           setDay(d);
           setPage('plan');
@@ -1407,27 +1416,13 @@ function Home({
     );
   else if (tab === 1)
     body = (
-      <>
-        <View style={css.space}>
-          <T size={29} b>
-            Library
-          </T>
-          <T c={muted} size={13}>
-            {plan.workouts.length} saved
-          </T>
-        </View>
-        {wide ? (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
-            {plan.workouts.map(w => (
-              <View key={w.id} style={{ width: width >= 1100 ? '32%' : '48%' }}>
-                {card(w)}
-              </View>
-            ))}
-          </View>
-        ) : (
-          plan.workouts.map(w => card(w))
-        )}
-      </>
+      <Library
+        workouts={plan.workouts}
+        ftp={f}
+        filter={library}
+        browse={browse}
+        open={open}
+      />
     );
   else
     body = (
@@ -1592,7 +1587,11 @@ function Home({
         body
       ) : (
         <ScrollView
-          key={summary ? 'summary' : page || tab}
+          key={
+            summary
+              ? 'summary'
+              : page || (tab === 1 ? library.group || 'library' : tab)
+          }
           keyboardShouldPersistTaps="handled"
           refreshControl={
             <RefreshControl
@@ -1605,7 +1604,13 @@ function Home({
             padding: 20,
             paddingTop: header ? 6 : 10,
             gap: 16,
-            maxWidth: wide && !header && tab !== 2 ? 1300 : 680,
+            maxWidth:
+              wide &&
+              !header &&
+              tab === 1 &&
+              (library.group || library.query.trim())
+                ? 1300
+                : 680,
             width: '100%',
             alignSelf: 'center',
             paddingBottom: 24,
@@ -1631,6 +1636,7 @@ function Home({
             key={i}
             onPress={() => {
               if (i === 0 && tab === 0 && !header) setDay(date());
+              if (i === 1) browse({ query: '' });
               home(i);
             }}
             accessibilityRole="tab"

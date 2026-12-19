@@ -1,6 +1,8 @@
 import Store from '@react-native-async-storage/async-storage';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
+  Animated,
+  GestureResponderEvent,
   BackHandler,
   View,
   Pressable,
@@ -35,6 +37,7 @@ import {
   danger,
 } from './Edition';
 import Chart from './Chart';
+import { useSessionDrag } from './useSessionDrag';
 import { Plan, Session } from './training';
 import {
   add,
@@ -48,6 +51,7 @@ import {
   Recording,
   rideMetrics,
   weekOf,
+  withSessionDate,
 } from './calendar';
 
 type Index = Map<string, Day>;
@@ -270,6 +274,8 @@ function Item({
   chart,
   meta,
   failed = false,
+  onHold,
+  lifted,
 }: {
   name: string;
   state: 'Planned' | 'Completed' | 'Simulation' | 'Not ridden';
@@ -278,6 +284,8 @@ function Item({
   chart?: React.ReactNode;
   meta?: string;
   failed?: boolean;
+  onHold?: (event: GestureResponderEvent) => void;
+  lifted?: boolean;
 }) {
   const note =
     state === 'Not ridden'
@@ -292,8 +300,12 @@ function Item({
         .filter(Boolean)
         .join(' · ')}
       onPress={onPress}
+      accessibilityHint={onHold ? 'Hold and drag to another day' : undefined}
+      delayLongPress={300}
+      onLongPress={onHold}
       style={({ pressed }) => [
         s.card,
+        lifted && s.lifted,
         state === 'Completed' && s.completed,
         pressed && s.pressed,
       ]}
@@ -357,6 +369,7 @@ function WeekHeading({ week }: { week: Week }) {
   );
 }
 type DayRowProps = Actions & {
+  drag: ReturnType<typeof useSessionDrag>;
   data: Week['days'][number];
   ftp: number;
   today: string;
@@ -364,6 +377,7 @@ type DayRowProps = Actions & {
   metrics: Map<string, Metrics>;
 };
 function DayRow({
+  drag,
   data,
   ftp,
   today,
@@ -428,7 +442,11 @@ function DayRow({
                   accent={past ? muted : blue}
                 />
               }
-              onPress={() => workout(session)}
+              lifted={drag.source?.id === session.id}
+              onHold={drag.pending ? undefined : e => drag.begin(session, e)}
+              onPress={() => {
+                if (!drag.held.current && !drag.pending) workout(session);
+              }}
             />
           );
         })}
@@ -470,6 +488,7 @@ function DayRow({
 type AgendaProps = Selection &
   Actions & {
     plan: Plan;
+    moveSession: (id: string, day: string) => Promise<void>;
     rides: Recording[];
     refresh: () => void;
     busy: boolean;
@@ -534,6 +553,7 @@ export default function Agenda({
   fetchRide,
   cacheKey,
   online,
+  moveSession,
   ...actions
 }: AgendaProps) {
   const [expanded, expand] = useState(false);
@@ -551,7 +571,18 @@ export default function Agenda({
   const wide = width >= 920;
   const today = date(),
     first = monday(day);
-  const index = useMemo(() => indexCalendar(plan, rides), [plan, rides]);
+  const list = useRef<ScrollView>(null);
+  const listKey = day + ':' + revision;
+  const drag = useSessionDrag(list, listKey, moveSession);
+  const { pending } = drag;
+  const index = useMemo(
+    () =>
+      indexCalendar(
+        pending ? withSessionDate(plan, pending.id, pending.date) : plan,
+        rides,
+      ),
+    [plan, rides, pending],
+  );
   const weeks = useMemo(
     () =>
       [first, add(first, 7)].map(start =>
@@ -575,12 +606,13 @@ export default function Agenda({
     />
   );
   // Keep Monday in view whenever the chosen date already fits on screen.
-  const list = useRef<ScrollView>(null);
+  const positioned = useRef('');
   const [viewport, setViewport] = useState(0);
   const [focus, setFocus] = useState({ key: '', y: 0, height: 0 });
-  const listKey = day + ':' + revision;
   useEffect(() => {
-    if (!viewport || focus.key !== listKey) return;
+    if (!viewport || focus.key !== listKey || positioned.current === listKey)
+      return;
+    positioned.current = listKey;
     const offset = focus.y + focus.height - viewport;
     if (offset > 0)
       list.current?.scrollTo({ y: Math.min(focus.y, offset), animated: false });
@@ -632,58 +664,77 @@ export default function Agenda({
           />
         )}
       </View>
-      <ScrollView
-        ref={list}
-        key={listKey}
-        onLayout={e => setViewport(e.nativeEvent.layout.height)}
-        refreshControl={
-          <RefreshControl
-            refreshing={busy}
-            onRefresh={refresh}
-            tintColor={blue}
-          />
-        }
-        contentContainerStyle={s.list}
-      >
-        {weeks.map(week => (
-          <React.Fragment key={week.days[0].day}>
-            <WeekHeading week={week} />
-            {week.days.map(data => (
-              <View
-                key={data.day}
-                onLayout={
-                  day === data.day
-                    ? e => {
-                        const { y, height: rowHeight } = e.nativeEvent.layout;
-                        setFocus({ key: listKey, y, height: rowHeight });
-                      }
-                    : undefined
-                }
-              >
-                <DayRow
-                  {...actions}
-                  data={data}
-                  ftp={plan.ftp}
-                  metrics={profiles}
-                  today={today}
-                  selected={day === data.day && (day !== first || highlight)}
-                />
-              </View>
-            ))}
-          </React.Fragment>
-        ))}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Show following weeks"
-          style={s.next}
-          onPress={() => jump(add(first, 14))}
+      <View style={css.grow} {...drag.surfaceProps}>
+        <ScrollView
+          {...drag.scrollProps}
+          ref={list}
+          key={listKey}
+          onLayout={e => setViewport(e.nativeEvent.layout.height)}
+          refreshControl={
+            <RefreshControl
+              enabled={!drag.source && !pending}
+              refreshing={busy && !pending}
+              onRefresh={refresh}
+              tintColor={blue}
+            />
+          }
+          contentContainerStyle={s.list}
         >
-          <T b c={blue}>
-            Following weeks
-          </T>
-          <ChevronRight size={17} color={blue} />
-        </Pressable>
-      </ScrollView>
+          {weeks.map(week => (
+            <React.Fragment key={week.days[0].day}>
+              <WeekHeading week={week} />
+              {week.days.map(data => (
+                <View
+                  key={data.day}
+                  style={drag.target === data.day && s.destination}
+                  onLayout={e => {
+                    const { y, height: rowHeight } = e.nativeEvent.layout;
+                    drag.rows.set(data.day, { y, height: rowHeight });
+                    if (day === data.day)
+                      setFocus({ key: listKey, y, height: rowHeight });
+                  }}
+                >
+                  <DayRow
+                    {...actions}
+                    drag={drag}
+                    data={data}
+                    ftp={plan.ftp}
+                    metrics={profiles}
+                    today={today}
+                    selected={day === data.day && (day !== first || highlight)}
+                  />
+                </View>
+              ))}
+            </React.Fragment>
+          ))}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Show following weeks"
+            style={s.next}
+            onPress={() => jump(add(first, 14))}
+          >
+            <T b c={blue}>
+              Following weeks
+            </T>
+            <ChevronRight size={17} color={blue} />
+          </Pressable>
+        </ScrollView>
+        {drag.source && (
+          <Animated.View
+            pointerEvents="none"
+            style={[s.floating, { transform: [{ translateY: drag.top }] }]}
+          >
+            <T b size={17} lines={1}>
+              {drag.source.workout.name}
+            </T>
+            <T c={blue} size={13} lines={1}>
+              {drag.target
+                ? 'Move to ' + pretty(drag.target)
+                : 'Drag to another day'}
+            </T>
+          </Animated.View>
+        )}
+      </View>
     </View>
   );
   return (
@@ -774,6 +825,23 @@ const s = StyleSheet.create({
     gap: 5,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: edge,
+  },
+  lifted: { opacity: 0.32 },
+  destination: { backgroundColor: '#92baff24', borderRadius: 12 },
+  floating: {
+    position: 'absolute',
+    top: 0,
+    left: 75,
+    right: 20,
+    backgroundColor: raised,
+    elevation: 9,
+    borderWidth: 1,
+    borderColor: blue,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    height: 70,
+    justifyContent: 'center',
+    gap: 3,
   },
   completed: {
     backgroundColor: completedPanel,

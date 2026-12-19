@@ -4,6 +4,7 @@ import { ArrowUpRight } from 'lucide-react-native';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { Workout, stats } from './training';
 import Chart from './Chart';
+import { classify } from './catalog';
 import { bg, panel, white, text, edge, muted, blue } from './Palette';
 export * from './Palette';
 export const css = StyleSheet.create({
@@ -113,31 +114,8 @@ const themes = [
   { image: require('./art/peak.png'), color: '#8ab9ff', zone: 'VO₂ max' },
 ];
 export function identity(w: Workout, f: number) {
-  const intensity = Math.max(
-    ...w.steps.map(s =>
-      s.ramp ? Math.max(...s.ramp) : s.ftp ?? ((s.watts ?? 0) * 100) / f,
-    ),
-  );
-  const theme = themes[intensity <= 75 ? 0 : intensity <= 100 ? 1 : 2];
-  return {
-    ...theme,
-    zone:
-      intensity === 0
-        ? 'Free ride'
-        : intensity < 56
-        ? 'Recovery'
-        : intensity <= 75
-        ? 'Endurance'
-        : intensity < 88
-        ? 'Tempo'
-        : intensity <= 94
-        ? 'Sweet spot'
-        : intensity <= 105
-        ? 'Threshold'
-        : intensity <= 120
-        ? 'VO₂ max'
-        : 'Anaerobic',
-  };
+  const { peak, zone } = classify(w, f);
+  return { ...themes[peak <= 75 ? 0 : peak <= 100 ? 1 : 2], zone };
 }
 export const duration = (s: number) =>
   s % 60
@@ -286,6 +264,11 @@ export function Poster({
   return (
     <Pressable
       accessibilityRole={on ? 'button' : undefined}
+      accessibilityLabel={
+        on
+          ? [w.name, zone, duration(m.seconds), m.tss + ' TSS'].join(' · ')
+          : undefined
+      }
       disabled={!on}
       onPress={on}
       style={({ pressed }) => ({

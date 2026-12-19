@@ -43,6 +43,14 @@ export type Recording = {
   samples?: number[][];
 };
 export type Day = { day: string; sessions: Session[]; rides: Recording[] };
+export function withSessionDate(plan: Plan, id: string, day: string): Plan {
+  return {
+    ...plan,
+    sessions: plan.sessions.map(session =>
+      session.id === id ? { ...session, date: day } : session,
+    ),
+  };
+}
 export function indexCalendar(plan: Plan, rides: Recording[]) {
   const days = new Map<string, Day>();
   function get(day: string) {
