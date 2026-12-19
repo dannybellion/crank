@@ -44,6 +44,14 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
     var whenSent = 0L
     var lastData = 0L
 
+    private var cyclingPower: CyclingPower? = null
+    private val wahoo
+        get() = cyclingPower != null
+
+    private val controlId
+        get() = if (wahoo) Wahoo.control else uuid("2ad9")
+
+    private var commandId = -1
     private var writeComplete = false
     private var response: Int? = null
     private var stage = "Bluetooth"
@@ -104,6 +112,7 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
         runCatching { gatt?.close() }
         gatt = null
         cp = null
+        cyclingPower = null
         ready = false
         pending = -1
         last = -1
@@ -139,16 +148,31 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
             if (!g.discoverServices()) retry("Service discovery failed · retrying")
         }
 
-    private fun subscribe(g: BluetoothGatt, id: String) {
-        val service =
-            g.getService(uuid(if (heart) "180d" else "1826"))
-                ?: return retry("FTMS unavailable · check KICKR firmware")
-        val c = service.getCharacteristic(uuid(id)) ?: return retry("Missing Bluetooth channel $id")
-        val d = c.getDescriptor(uuid("2902")) ?: return retry("Missing subscription for $id")
-        phase(if (id == "2ad9") "Control subscription" else "Sensor subscription")
-        if (id == "2ad9") cp = c
+    private fun subscribe(g: BluetoothGatt, control: Boolean) {
+        val serviceId =
+            when {
+                heart -> "180d"
+                wahoo -> "1818"
+                else -> "1826"
+            }
+        val id =
+            when {
+                control -> controlId
+                heart -> uuid("2a37")
+                wahoo -> uuid("2a63")
+                else -> uuid("2ad2")
+            }
+        val c =
+            g.getService(uuid(serviceId))?.getCharacteristic(id)
+                ?: return retry("Missing Bluetooth channel ${id.toString().take(8)}")
+        val d = c.getDescriptor(uuid("2902")) ?: return retry("Missing subscription on $serviceId")
+        phase(if (control) "Control subscription" else "Sensor subscription")
+        if (control) cp = c
+        val notifyOnly =
+            c.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE == 0 &&
+                c.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0
         d.value =
-            if (id == "2ad9") BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+            if (control && !notifyOnly) BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
             else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
         if (!g.setCharacteristicNotification(c, true) || !g.writeDescriptor(d))
             retry("$stage failed · retrying")
@@ -156,8 +180,39 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
 
     override fun onServicesDiscovered(g: BluetoothGatt, status: Int) =
         on(g) {
-            if (status != 0) retry("Service discovery failed ($status) · retrying")
-            else subscribe(g, if (heart) "2a37" else "2ad2")
+            if (status != 0) return@on retry("Service discovery failed ($status) · retrying")
+            if (!heart) {
+                record(
+                    "Services: " +
+                        g.services.joinToString(" ") {
+                            it.uuid.toString().take(8).removePrefix("0000")
+                        }
+                )
+                val ftms = g.getService(uuid("1826"))
+                val cycling = g.getService(uuid("1818"))
+                if (
+                    ftms?.getCharacteristic(uuid("2ad2")) != null &&
+                        ftms.getCharacteristic(uuid("2ad9")) != null
+                ) {
+                    record("FTMS")
+                } else if (
+                    cycling?.getCharacteristic(Wahoo.control) != null &&
+                        cycling.getCharacteristic(uuid("2a63")) != null
+                ) {
+                    cyclingPower = CyclingPower()
+                    record("Wahoo Cycling Power")
+                } else {
+                    if (cycling != null)
+                        record(
+                            "Cycling: " +
+                                cycling.characteristics.joinToString(" ") {
+                                    it.uuid.toString().take(8)
+                                }
+                        )
+                    return@on retry("No trainer control · check selected device")
+                }
+            }
+            subscribe(g, false)
         }
 
     override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) =
@@ -166,7 +221,7 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
             else if (heart) {
                 ready = true
                 lastData = SystemClock.elapsedRealtime()
-            } else if (cp == null) subscribe(g, "2ad9") else send(0)
+            } else if (cp == null) subscribe(g, true) else send(0)
         }
 
     fun send(op: Int) {
@@ -186,13 +241,17 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
         whenSent = SystemClock.elapsedRealtime()
         sent = wanted
         c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-        c.value =
-            when (op) {
-                5 -> byteArrayOf(5, sent.toByte(), (sent shr 8).toByte())
-                4 -> byteArrayOf(4, 0, 0)
-                8 -> byteArrayOf(8, 1)
-                else -> byteArrayOf(op.toByte())
-            }
+        val packet =
+            if (wahoo) Wahoo.command(op, sent)
+            else
+                when (op) {
+                    5 -> byteArrayOf(5, sent.toByte(), (sent shr 8).toByte())
+                    4 -> byteArrayOf(4, 0, 0)
+                    8 -> byteArrayOf(8, 1)
+                    else -> byteArrayOf(op.toByte())
+                }
+        commandId = packet.u(0)
+        c.value = packet
         if (gatt?.writeCharacteristic(c) != true) retry("$stage write blocked · retrying")
     }
 
@@ -217,7 +276,7 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
         status: Int,
     ) =
         on(g) {
-            if (c.uuid != uuid("2ad9") || pending < 0) return@on
+            if (c.uuid != controlId || pending < 0) return@on
             if (status != 0) {
                 retry("$stage write failed ($status) · retrying")
                 return@on
@@ -239,20 +298,24 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
             if (heart) {
                 ride.hr = if (value.u(0) and 1 == 1) value.word(1) else value.u(1)
                 lastData = SystemClock.elapsedRealtime()
-            } else if (c.uuid == uuid("2ad2")) {
-                val (rpm, power) = indoor(value)
+            } else if (c.uuid == uuid(if (wahoo) "2a63" else "2ad2")) {
+                val (rpm, power) =
+                    cyclingPower?.read(value, SystemClock.elapsedRealtime()) ?: indoor(value)
                 if (rpm != null) ride.rpm = rpm
                 if (power != null) {
                     ride.power = power
                     lastData = SystemClock.elapsedRealtime()
                 }
-            } else if (
-                c.uuid == uuid("2ad9") &&
-                    value.size >= 3 &&
-                    value.u(0) == 128 &&
-                    value.u(1) == pending
-            ) {
-                response = value.u(2)
+            } else if (c.uuid == controlId && pending >= 0 && value.size >= 2) {
+                if (wahoo) record("Reply: " + value.take(6).joinToString(" ") { "%02x".format(it) })
+                if (value.u(1) != commandId) return@on
+                if (wahoo) {
+                    if (value.u(0) != 1) return@on
+                    response = if (value.size == 2) 1 else value.u(2)
+                } else {
+                    if (value.size < 3 || value.u(0) != 128) return@on
+                    response = value.u(2)
+                }
                 completeCommand()
             }
         }
@@ -263,34 +326,37 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
         if (!writeComplete || pending < 0) return
         val op = pending
         pending = -1
-        record("FTMS $op → $result")
+        val protocol = if (wahoo) "Wahoo" else "FTMS"
+        record("$protocol $commandId → $result")
         if (stopping) {
             if (op != 8) send(8)
             return
         }
         // Some trainers accept power targets without implementing Start/Resume.
         if (result != 1 && !(op == 7 && result == 2)) {
-            retry("$stage rejected (FTMS $result) · retrying")
+            retry("$stage rejected ($protocol $result) · retrying")
             return
         }
         when (op) {
-            0 -> send(7)
-            7 -> {
-                ready = true
-                lastData = SystemClock.elapsedRealtime()
-                if (ride.paused) {
-                    last = 0
-                    ride.notice = "Reconnected · resume when ready"
-                } else {
-                    ride.notice = ""
-                    tick(wanted)
-                }
-            }
+            0 -> if (wahoo) trainerStarted() else send(7)
+            7 -> trainerStarted()
             4,
             5 -> {
                 last = sent
                 tick(wanted)
             }
+        }
+    }
+
+    private fun trainerStarted() {
+        ready = true
+        lastData = SystemClock.elapsedRealtime()
+        if (ride.paused) {
+            last = 0
+            ride.notice = "Reconnected · resume when ready"
+        } else {
+            ride.notice = ""
+            tick(wanted)
         }
     }
 }

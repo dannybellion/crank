@@ -1095,7 +1095,7 @@ function Home() {
     <View style={css.card}>
       {toggle('Simulated ride', 'sim')}
       {android && toggle('Floating player', 'mini')}
-      {label('Trainer · Bluetooth FTMS')}
+      {label('Trainer · Bluetooth')}
       {selectedDevice('trainer')}
       {label('Heart rate')}
       {selectedDevice('strap')}
