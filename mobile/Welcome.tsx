@@ -277,14 +277,14 @@ export function Welcome({
           <View style={{ marginTop: -48 }}>
             {stats ? (
               <>
-                {title('YOUR RIDES,')}
-                {title('IN ONE PLACE.', blue)}
+                {title('YOUR RIDES')}
+                {title('IN ONE PLACE', blue)}
               </>
             ) : (
               <>
                 {title('STRUCTURED')}
-                {title('TRAINING.')}
-                {title('YOUR WAY.', blue)}
+                {title('INDOOR')}
+                {title('TRAINING', blue)}
               </>
             )}
           </View>

@@ -393,15 +393,13 @@ it.each([
   async (title, createAccount) => {
     const { Account, nativeAuth } = require('../account');
     const restore = jest.spyOn(Account, 'restore').mockResolvedValue(null);
-    const complete = jest
-      .spyOn(Account, 'fromClerk')
-      .mockResolvedValue(
-        new Account({
-          rider: 'tester',
-          clientId: 'existing',
-          expires: Date.now() + 100000,
-        }),
-      );
+    const complete = jest.spyOn(Account, 'fromClerk').mockResolvedValue(
+      new Account({
+        rider: 'tester',
+        clientId: 'existing',
+        expires: Date.now() + 100000,
+      }),
+    );
     try {
       await reopen();
       await press(button(title)!);
@@ -430,3 +428,118 @@ it.each([
     }
   },
 );
+
+it('opens a planned workout and a recorded ride straight from the same calendar day', async () => {
+  const { date, pretty } = require('../calendar');
+  const now = date();
+  const workout = initial.workouts[1];
+  await Store.setItem(
+    prefix + 'cache',
+    JSON.stringify({
+      rider: 'tester',
+      version: 3,
+      connected: false,
+      plan: { ...initial, sessions: [{ id: 's', date: now, workout }] },
+      rides: [
+        {
+          id: 'record',
+          name: 'Easy spin',
+          seconds: 60,
+          samples: Array.from({ length: 60 }, (_, i) => [
+            i,
+            160,
+            85,
+            120,
+            160,
+            0,
+          ]),
+          started: Date.now(),
+          ftp: 200,
+          avg: 160,
+          status: 'Saved',
+        },
+      ],
+    }),
+  );
+  await reopen();
+  const item = (name: string) =>
+    app.root.findAll(
+      n => n.props.onPress && n.props.accessibilityLabel?.includes(name),
+    )[0];
+  expect(item('Easy spin').props.accessibilityLabel).toContain('160 W avg');
+  await press(item(workout.name));
+  expect(button('Reschedule')).toBeDefined();
+  await press(button('Reschedule')!);
+  expect(button('Plan for ' + pretty(now))).toBeDefined();
+  await press(
+    app.root
+      .findAllByProps({ accessibilityRole: 'tab' })
+      .filter(x => x.props.onPress)[0],
+  );
+  await press(item('Easy spin'));
+  expect(texts()).toContain('Ride summary');
+  await press(button('Done')!);
+  await press(button('Plan for ' + pretty(now))!);
+  expect(texts()).toContain('Plan a ride');
+  expect(texts()).toContain(pretty(now));
+});
+it('supports jumping by week and month and returning to today', async () => {
+  const { date, add, pretty, monday } = require('../calendar');
+  const today = date();
+  await press(button('Next week')!);
+  expect(button('Plan for ' + pretty(today))).toBeUndefined();
+  expect(button('Plan for ' + pretty(add(monday(today), 7)))).toBeDefined();
+  await press(button('Show month')!);
+  await press(button('Next month')!);
+  const jump = add(today.slice(0, 8) + '01', 40);
+  await press(button(pretty(jump))!);
+  expect(button('Plan for ' + pretty(jump))).toBeDefined();
+  await press(button('Today')!);
+  expect(button('Plan for ' + pretty(today))).toBeDefined();
+});
+
+it('uses the recording FTP and stores only a compact profile for an offline return', async () => {
+  const started = Date.now();
+  const state = {
+    plan: { ...initial, ftp: 300 },
+    version: 1,
+    rider: 'tester',
+    connected: false,
+    rides: [
+      {
+        id: 'work',
+        name: 'Threshold blocks',
+        started,
+        ftp: 180,
+        seconds: 1800,
+        avg: 180,
+        status: 'Synced',
+      },
+    ],
+  };
+  globalThis.fetch = jest.fn(async (url: any) => ({
+    ok: true,
+    status: 200,
+    json: async () =>
+      url.endsWith('/state')
+        ? state
+        : {
+            samples: Array.from({ length: 1800 }, (_, i) => [
+              i,
+              180,
+              90,
+              130,
+              180,
+              0,
+            ]),
+          },
+  })) as any;
+  await reopen();
+  expect(texts()).toContain('30 min  ·  180 W avg  ·  50 TSS');
+  const preview = await Store.getItem(prefix + 'previews');
+  expect(preview).not.toContain('samples');
+  expect(JSON.parse(preview!)[0][1].watts.length).toBeLessThanOrEqual(144);
+  globalThis.fetch = jest.fn().mockRejectedValue(Error('Offline'));
+  await reopen();
+  expect(texts()).toContain('30 min  ·  180 W avg  ·  50 TSS');
+});

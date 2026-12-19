@@ -287,7 +287,9 @@ export class Account {
       this.closed = false;
       throw err;
     }
-    await Store.removeItem(this.key('cache')).catch(() => {});
+    await Store.multiRemove([this.key('cache'), this.key('previews')]).catch(
+      () => {},
+    );
     if (s.native) await nativeAuth?.end().catch(() => {});
     else if (!this.legacy)
       void revoke(settings(s.clientId), {

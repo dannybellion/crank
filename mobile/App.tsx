@@ -36,8 +36,6 @@ import {
   CalendarDays,
   Layers,
   Settings2,
-  ChevronLeft,
-  ChevronRight,
   Play,
   Pause,
   Bluetooth,
@@ -50,6 +48,8 @@ import {
   CalendarPlus,
 } from 'lucide-react-native';
 import Chart from './Chart';
+import Agenda, { MonthPicker } from './Agenda';
+import { date, pretty, indexCalendar, rideMetrics } from './calendar';
 import { initial, stats, target, Workout, Plan, Session } from './training';
 import {
   bg,
@@ -71,15 +71,9 @@ import {
   Poster,
   Logo,
   mark,
-  identity,
 } from './Edition';
 import Svg, { Path } from 'react-native-svg';
-import {
-  ChevronDown,
-  ChevronUp,
-  CloudCheck,
-  Smartphone,
-} from 'lucide-react-native';
+import { CloudCheck, Smartphone } from 'lucide-react-native';
 function Btn({
   on,
   title,
@@ -138,28 +132,7 @@ function Btn({
   );
 }
 const pad = (n: number) => String(n).padStart(2, '0');
-const date = (d = new Date()) =>
-  [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-');
-const parse = (s: string) => new Date(s + 'T12:00:00');
-function add(s: string, n: number) {
-  const d = parse(s);
-  d.setDate(d.getDate() + n);
-  return date(d);
-}
-const monday = (s: string) => add(s, -((parse(s).getDay() + 6) % 7));
-const month = (s: string) =>
-  parse(s).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
-const pretty = (s: string) =>
-  parse(s).toLocaleDateString('en-GB', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'short',
-  });
 const clock = (n: number) => pad(Math.floor(n / 60)) + ':' + pad(n % 60);
-const mins = (seconds: number) => {
-  const m = Math.round(seconds / 60);
-  return m < 60 ? m + ' min' : Math.floor(m / 60) + 'h ' + pad(m % 60) + 'm';
-};
 const call = async (op: string, data: any = {}) =>
   JSON.parse(await NativeModules.Ride.call(op, JSON.stringify(data)));
 const android = Platform.OS === 'android';
@@ -646,6 +619,10 @@ function Home({
   logout: () => void;
 }) {
   const request = useMemo(() => account.request.bind(account), [account]);
+  const fetchRide = useCallback(
+    (id: string) => request('ride/' + id),
+    [request],
+  );
   const cacheKey = account.key('cache'),
     devicesKey = account.key('devices'),
     pendingPrefix = account.key('ride:');
@@ -663,11 +640,9 @@ function Home({
   const [loaded, setLoaded] = useState(false);
 
   const { width } = useWindowDimensions(),
-    wide = width > 700,
-    splitCalendar = width >= 1000;
+    wide = width > 700;
   const [tab, setTab] = useState(0),
-    [day, setDay] = useState(date()),
-    [full, setFull] = useState(wide);
+    [day, setDay] = useState(date());
   const [plan, setPlan] = useState<Plan>(initial),
     [version, setVersion] = useState(0),
     [rides, setRides] = useState<any[]>([]),
@@ -1033,249 +1008,6 @@ function Home({
       on={() => open(w, s)}
     />
   );
-  const done = (s: Session) => rides.some(r => r.session === s.id && !r.sim);
-  const onDay = (d: string) =>
-    plan.sessions.filter(s => s.date === d && !done(s));
-  const ridden = (d: string) =>
-    rides.filter(r => date(new Date(r.started)) === d);
-  const week = monday(day);
-  const beginning = full ? monday(day.slice(0, 8) + '01') : week;
-  function shift(n: number) {
-    if (!full) return setDay(add(day, n * 7));
-    const d = parse(day);
-    d.setDate(1);
-    d.setMonth(d.getMonth() + n);
-    setDay(date(d));
-  }
-  const calendar = (
-    <View style={{ gap: 14 }}>
-      <View style={css.space}>
-        <T
-          lines={1}
-          display={false}
-          style={{ flexShrink: 1 }}
-          size={width < 380 ? 17 : 21}
-          b
-        >
-          {month(day)}
-        </T>
-        <View style={{ ...css.row, gap: 0 }}>
-          <Btn
-            small
-            hint="Previous period"
-            icon={ChevronLeft}
-            on={() => shift(-1)}
-          />
-          <Btn small title="Today" on={() => setDay(date())} />
-          <Btn
-            small
-            hint="Next period"
-            icon={ChevronRight}
-            on={() => shift(1)}
-          />
-        </View>
-      </View>
-      <View style={{ gap: 4 }}>
-        <View style={{ flexDirection: 'row' }}>
-          {'MTWTFSS'.split('').map((d, i) => (
-            <T
-              key={i}
-              size={11}
-              c={muted}
-              style={{ flex: 1, textAlign: 'center', marginBottom: 6 }}
-            >
-              {d}
-            </T>
-          ))}
-        </View>
-        {Array.from({ length: full ? 6 : 1 }, (_, j) => (
-          <View key={j} style={{ flexDirection: 'row', gap: 3 }}>
-            {Array.from({ length: 7 }, (_, i) => {
-              const d = add(beginning, j * 7 + i),
-                active = d === day,
-                ss = onDay(d),
-                rr = ridden(d),
-                inside = d.slice(0, 7) === day.slice(0, 7);
-              return (
-                <Pressable
-                  key={d}
-                  onPress={() => setDay(d)}
-                  style={{
-                    flex: 1,
-                    alignItems: 'center',
-                    gap: 6,
-                    paddingVertical: 7,
-                    backgroundColor: active
-                      ? accent
-                      : full
-                      ? panel
-                      : 'transparent',
-                    borderRadius: full ? 8 : 14,
-                    opacity: !full || inside ? 1 : 0.42,
-                    minHeight: full && wide ? 88 : 47,
-                  }}
-                >
-                  <T c={active ? ink : d === date() ? blue : white} size={15} b>
-                    {parse(d).getDate()}
-                  </T>
-                  {full && wide ? (
-                    <View style={{ width: '95%' }}>
-                      {ss.slice(0, 1).map(s => (
-                        <View key={s.id}>
-                          <Chart
-                            mini
-                            accent={active ? ink : identity(s.workout, f).color}
-                            w={s.workout}
-                            f={f}
-                            height={25}
-                          />
-                          <T size={10} c={active ? ink : text} lines={1}>
-                            {s.workout.name}
-                          </T>
-                        </View>
-                      ))}
-                      {rr.length > 0 && (
-                        <T c={active ? ink : green} size={11} lines={1}>
-                          ✓ {rr[0].name}
-                        </T>
-                      )}
-                    </View>
-                  ) : (
-                    <View style={css.row}>
-                      {[ss.length > 0, rr.length > 0].map((yes, k) =>
-                        yes ? (
-                          <View
-                            key={k}
-                            style={{
-                              width: 5,
-                              height: 5,
-                              borderRadius: 5,
-                              backgroundColor: active
-                                ? ink
-                                : k
-                                ? green
-                                : identity(ss[0].workout, f).color,
-                            }}
-                          />
-                        ) : null,
-                      )}
-                    </View>
-                  )}
-                </Pressable>
-              );
-            })}
-          </View>
-        ))}
-      </View>
-      <Pressable
-        accessibilityLabel={full ? 'Show week' : 'Show month'}
-        hitSlop={10}
-        style={{ alignSelf: 'center', marginTop: -11 }}
-        onPress={() => setFull(!full)}
-      >
-        {full ? (
-          <ChevronUp color={muted} size={18} />
-        ) : (
-          <ChevronDown color={muted} size={18} />
-        )}
-      </Pressable>
-    </View>
-  );
-  const sessions = onDay(day),
-    completed = ridden(day);
-  const weekly = Array.from({ length: 7 }, (_, i) => add(week, i));
-  const planned = weekly
-    .flatMap(onDay)
-    .reduce((n, s) => n + stats(s.workout, f).seconds, 0);
-  const logged = weekly
-    .flatMap(ridden)
-    .filter(r => !r.sim)
-    .reduce((n, r) => n + r.seconds, 0);
-  const details = (
-    <View style={{ gap: 14 }}>
-      <View style={css.space}>
-        <T size={19} b>
-          {pretty(day)}
-        </T>
-        <Btn
-          small
-          icon={CalendarPlus}
-          title="Plan"
-          on={() => setPage('plan')}
-        />
-      </View>
-      {sessions.map(s => card(s.workout, s, true))}
-      {completed.map(r => (
-        <Pressable
-          key={r.id}
-          style={css.card}
-          onPress={async () => {
-            try {
-              show(r.samples ? r : await request('ride/' + r.id));
-            } catch (e) {
-              notify(e);
-            }
-          }}
-        >
-          <T c={green} b>
-            ✓ {r.name}
-          </T>
-          <T c={muted}>
-            {clock(r.seconds)} · {r.status}
-          </T>
-        </Pressable>
-      ))}
-      {!sessions.length && !completed.length && (
-        <>
-          <T c={muted}>Nothing planned. Try this from your library.</T>
-          {card(plan.workouts[1] || plan.workouts[0], undefined, true)}
-        </>
-      )}
-      <View
-        style={{
-          marginTop: 9,
-          gap: 14,
-          paddingTop: 19,
-          borderTopWidth: StyleSheet.hairlineWidth,
-          borderColor: edge,
-        }}
-      >
-        <View style={css.space}>
-          {label(week === monday(date()) ? 'This week' : 'Week totals')}
-          <T size={12} c={muted}>
-            {pretty(week).split(' ').slice(1).join(' ')} –{' '}
-            {pretty(weekly[6]).split(' ').slice(1).join(' ')}
-          </T>
-        </View>
-        <View style={css.row}>
-          {[
-            [mins(logged), 'Ridden'],
-            [mins(planned), 'Remaining'],
-            [String(weekly.flatMap(onDay).length), 'To ride'],
-          ].map(([val, key]) => (
-            <View style={{ flex: 1, gap: 4 }} key={key}>
-              <T display size={31}>
-                {val}
-              </T>
-              <T c={muted} size={12}>
-                {key}
-              </T>
-            </View>
-          ))}
-        </View>
-        <View style={{ height: 4, backgroundColor: edge }}>
-          <View
-            style={{
-              height: 4,
-              width: ((100 * logged) / Math.max(1, logged + planned) +
-                '%') as any,
-              backgroundColor: blue,
-            }}
-          />
-        </View>
-      </View>
-    </View>
-  );
   const toggle = (name: string, k: string) => (
     <View style={css.space}>
       <T size={16}>{name}</T>
@@ -1399,13 +1131,7 @@ function Home({
     const rows: number[][] = summary.samples;
     const avg = (i: number) =>
       Math.round(rows.reduce((n, s) => n + s[i], 0) / rows.length);
-    let total = 0,
-      p4 = 0;
-    rows.forEach((s, i) => {
-      total += s[1] - (i >= 30 ? rows[i - 30][1] : 0);
-      p4 += (total / Math.min(30, i + 1)) ** 4;
-    });
-    const np = (p4 / rows.length) ** 0.25;
+    const { np, tss } = rideMetrics(rows, summary.ftp);
     const record = rides.find(r => r.id === summary.id);
     body = (
       <>
@@ -1428,7 +1154,7 @@ function Home({
           {[
             ['Time', clock(rows.length)],
             ['Avg power', avg(1) + ' W'],
-            ['TSS', Math.round((rows.length * (np / summary.ftp) ** 2) / 36)],
+            ['TSS', tss],
           ].map(([k, v]) => (
             <View key={k} style={{ flex: 1 }}>
               {label(String(k))}
@@ -1582,7 +1308,11 @@ function Home({
         </View>
         {move && (
           <>
-            {calendar}
+            <MonthPicker
+              day={day}
+              select={setDay}
+              index={indexCalendar(plan, rides)}
+            />
             <Btn
               primary
               title={'Plan for ' + pretty(day)}
@@ -1646,24 +1376,34 @@ function Home({
     );
   } else if (tab === 0)
     body = (
-      <View
-        style={{ flexDirection: splitCalendar ? 'row' : 'column', gap: 22 }}
-      >
-        <View style={splitCalendar ? { flex: 1.7 } : undefined}>
-          {calendar}
-        </View>
-        <View
-          style={
-            splitCalendar
-              ? { flex: 1 }
-              : wide
-              ? { width: '100%', maxWidth: 560, alignSelf: 'center' }
-              : undefined
+      <Agenda
+        day={day}
+        select={setDay}
+        plan={plan}
+        rides={rides}
+        busy={busy}
+        refresh={refresh}
+        online={status === 'Synced'}
+        fetchRide={fetchRide}
+        cacheKey={account.key('previews')}
+        planOn={d => {
+          setDay(d);
+          setPage('plan');
+        }}
+        workout={s => {
+          setDay(s.date);
+          open(s.workout, s);
+        }}
+        recording={async r => {
+          try {
+            const ride = r.samples ? r : await fetchRide(r.id);
+            setDay(date(new Date(r.started)));
+            show(ride);
+          } catch (e) {
+            notify(e);
           }
-        >
-          {details}
-        </View>
-      </View>
+        }}
+      />
     );
   else if (tab === 1)
     body = (
@@ -1848,28 +1588,32 @@ function Home({
           </T>
         </Pressable>
       </View>
-      <ScrollView
-        key={summary ? 'summary' : page || tab}
-        keyboardShouldPersistTaps="handled"
-        refreshControl={
-          <RefreshControl
-            refreshing={busy}
-            onRefresh={refresh}
-            tintColor={blue}
-          />
-        }
-        contentContainerStyle={{
-          padding: 20,
-          paddingTop: header ? 6 : 10,
-          gap: 16,
-          maxWidth: wide && !header && tab !== 2 ? 1300 : 680,
-          width: '100%',
-          alignSelf: 'center',
-          paddingBottom: 24,
-        }}
-      >
-        {body}
-      </ScrollView>
+      {tab === 0 && !header ? (
+        body
+      ) : (
+        <ScrollView
+          key={summary ? 'summary' : page || tab}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={
+            <RefreshControl
+              refreshing={busy}
+              onRefresh={refresh}
+              tintColor={blue}
+            />
+          }
+          contentContainerStyle={{
+            padding: 20,
+            paddingTop: header ? 6 : 10,
+            gap: 16,
+            maxWidth: wide && !header && tab !== 2 ? 1300 : 680,
+            width: '100%',
+            alignSelf: 'center',
+            paddingBottom: 24,
+          }}
+        >
+          {body}
+        </ScrollView>
+      )}
       <View
         style={[
           css.space,
@@ -1885,7 +1629,10 @@ function Home({
         {[CalendarDays, Layers, Settings2].map((Icon, i) => (
           <Pressable
             key={i}
-            onPress={() => home(i)}
+            onPress={() => {
+              if (i === 0 && tab === 0 && !header) setDay(date());
+              home(i);
+            }}
             accessibilityRole="tab"
             accessibilityState={{ selected: tab === i }}
             style={{ alignItems: 'center', gap: 5, flex: 1 }}
