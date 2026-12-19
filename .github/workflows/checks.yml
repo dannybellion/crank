@@ -1,0 +1,35 @@
+name: Crank checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Worker, migration and OAuth
+        working-directory: server
+        run: |
+          npm ci
+          npm run check
+          npm test
+          npx wrangler deploy --dry-run
+      - name: App and offline recovery
+        working-directory: mobile
+        run: |
+          npm ci --legacy-peer-deps
+          npx tsc --noEmit
+          npm test -- --runInBand
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Android trainer tests and debug build
+        working-directory: mobile/android
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug -PreactNativeArchitectures=x86_64

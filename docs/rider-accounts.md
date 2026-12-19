@@ -1,0 +1,44 @@
+# Running a Crank server
+
+The app and MCP client share a rider identity. Training data stays within that rider's account. The issuer and subject of a verified OpenID Connect ID token identify the rider. Email, display name, request parameters and signup order cannot claim an account.
+
+## New installation
+
+1. Use Node 24. Run `npm ci` in `server`. Copy `wrangler.jsonc` to `wrangler.local.jsonc`. Set a unique Worker name and fill in the bindings for a dedicated D1 database, private R2 bucket, KV namespace and Queue. Both queue bindings must name the same queue. Choose an HTTPS Worker origin with no trailing slash or path. Set `PUBLIC_ORIGIN` to that origin.
+2. Register a confidential web application at an OpenID Connect provider. Allow the exact callback `https://YOUR-HOST/callback`. The provider must support OIDC discovery, the authorization code flow with S256 PKCE, the openid scope, client_secret_basic and signed ID tokens with public keys available via JWKS. Set `OIDC_ISSUER` to the exact issuer including any trailing slash and `OIDC_CLIENT_ID` to the web client ID. Set login methods such as social sign-in or email in the provider.
+3. Apply the schema and add the two secrets using private prompts. The vault value is a base64-encoded random 32-byte key used for Intervals.icu credentials. Back it up securely before onboarding riders. Never put either value in the mobile app. Use the local config for every operation.
+
+```sh
+npx wrangler d1 execute DB --remote --config wrangler.local.jsonc --file schema.sql
+npx wrangler secret put VAULT --config wrangler.local.jsonc
+npx wrangler secret put OIDC_CLIENT_SECRET --config wrangler.local.jsonc
+npm run deploy -- --config wrangler.local.jsonc
+```
+
+4. Registration is closed by default. In the private D1 console, invite each rider by inserting the provider's exact issuer and the subject for this web client. Use a fresh UUID as the rider ID. Example with fictitious values follows.
+
+```sql
+INSERT INTO identities (issuer, subject, rider)
+VALUES ('https://login.example', 'provider-subject', '6690cc32-2b82-4f68-b879-d9f21cbd35e8');
+```
+
+5. Set `origin` in `mobile/deployment.ts` to the same public origin, leave `migrateLegacy` false and rebuild. The phone uses a public client with PKCE and the callback `com.crank.training:/oauth`. A fork distributing a separate app should change the private scheme consistently in the Worker, client, Android manifest placeholder, iOS URL types and integration test. Use a unique app ID, bundle ID and release signing identity.
+6. Sign in on the phone. Check the rider ID in Settings, save FTP, schedule a practice session and verify that it survives an offline restart. Connect an MCP client to `https://YOUR-HOST/mcp`. Confirm the destination domain, authorize access and sign into the same provider account. Revoke it in Settings under Connected apps. Check that the phone still syncs and the client prompts for authorization again.
+
+For an open service, setting `OPEN_REGISTRATION` to the string `true` lets any identity accepted by the provider create a new rider. Before doing so, set usage limits, rate limits on registration, login and uploads, backup and retention policies, a privacy notice and a way for riders to request an export or deletion. Keep private beta registration closed during migration.
+
+## Upgrading the single-rider service
+
+Rehearse on a copy with synthetic data. Wait for recordings to finish and upload. Drain the queue, pause writes and take a D1 export, R2 backup and snapshot of the previous deployment. Preserve the original vault secret. Preserve the original app identity and signing key for in-place upgrades.
+
+1. Point your private Worker config at the existing database, bucket, queue and hostname. Add the OAuth namespace and provider settings. Apply `schema.sql`, then `migrations/import-single-rider.sql` using the same D1 command. The import copies data once, preserves the old tables and references existing files in place. Repeating it skips existing rows, so keep writes paused until cutover.
+2. Map the verified owner's issuer and subject to the literal rider ID `original` using the invite SQL above. Keep the old APP and MCP secrets only during the transition. They can access only the original rider, with separate client permissions. New installations have neither secret.
+3. Deploy the new Worker. Compare FTP, plan version, workout IDs, session snapshots, ride counts, one file and Intervals.icu status with the backup. New recordings use rider-specific paths. Original exports retain their external IDs.
+4. Build the owner's private upgrade with `migrateLegacy: true` and the original origin. This imports the old local cache, trainer settings and pending recordings into the original rider only. Check sync first, then use Sign in under Account. Confirm the phone and Claude see the same calendar. Verify a short practice ride and a real export before retiring the old APP and MCP secrets. Disable the migration flag in subsequent builds.
+5. If checks fail before writes resume, restore the previous Worker with the old bindings and credentials. The old tables and file paths remain intact. After writes resume, pause uploads and reconcile new plans, files, integration changes and outstanding jobs before rolling back. The old Worker cannot read the new tables or process rider-specific jobs. Avoid replaying a successful external upload.
+
+## Session and data handling
+
+The mobile app stores credentials in platform secure storage. Cached plans, devices and unsent rides use rider-specific local storage. Signing out removes the cached plan and local credentials and attempts token revocation. Browser sign-in cookies can persist. Pending rides remain on the device until the same rider signs back in. Clearing app data can delete unsent rides. The server strips local device settings before persisting recordings.
+
+Removing an identity mapping blocks authenticated API calls for that rider. With open registration enabled, a later login can create a fresh rider. To suspend access completely, disable the identity at the provider, remove the mapping and retire any legacy credentials. To stop exports, disconnect Intervals.icu separately. Sign-out does not cancel queued exports or delete historical data.

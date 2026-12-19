@@ -283,6 +283,27 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
   const grants = await (await check(await req("/connections", session))).json();
   assert.equal(grants.length, 1);
   assert.equal(grants[0].host, "claude.ai");
+  subject = "rider-b";
+  await db
+    .prepare("INSERT INTO identities VALUES(?,?,?)")
+    .bind(issuer, subject, "second")
+    .run();
+  const second = await login(true);
+  const otherSession = auth(second.access_token);
+  assert.deepEqual(
+    await (await check(await req("/connections", otherSession))).json(),
+    []
+  );
+  await check(
+    await req("/connections", {
+      ...json({ id: grants[0].id }),
+      headers: { ...otherSession.headers, "Content-Type": "application/json" },
+    }),
+    404
+  );
+  await check(await call());
+  await db.prepare("DELETE FROM identities WHERE rider=?").bind("second").run();
+  await check(await req("/state", otherSession), 401);
   await check(
     await req("/connections", {
       ...json({ id: grants[0].id }),
@@ -291,4 +312,8 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
   );
   await check(await call(), 401);
   await check(await req("/state", session));
+  await check(
+    await tokenReq({ token: renewed.refresh_token, client_id: phone })
+  );
+  await check(await req("/state", session), 401);
 });

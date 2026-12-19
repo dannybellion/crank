@@ -213,18 +213,18 @@ async function enqueue(e: Account, id: string) {
   const config = await integration(e);
   if (!config?.token) return;
   const r = await e.DB.prepare(
-    "update recordings set status='Queued' where rider=? and id=? and status in ('Saved','Failed')"
+    "update recordings set status='Queued' where rider=? and id=? and status in ('Saved','Failed') and exists(select 1 from integrations where rider=? and revision=?)"
   )
-    .bind(e.rider, id)
+    .bind(e.rider, id, e.rider, config.revision)
     .run();
   if (!r.meta.changes) return;
   try {
     await e.SYNC.send({ rider: e.rider, id, revision: config.revision });
   } catch (err) {
     await e.DB.prepare(
-      "update recordings set status='Saved' where rider=? and id=? and status='Queued'"
+      "update recordings set status='Saved' where rider=? and id=? and status='Queued' and exists(select 1 from integrations where rider=? and revision=?)"
     )
-      .bind(e.rider, id)
+      .bind(e.rider, id, e.rider, config.revision)
       .run();
     throw err;
   }

@@ -1817,7 +1817,7 @@ function Rider() {
     setMessage('');
     try {
       const native = await call('state');
-      if (account && (native.active || native.done))
+      if (native.active || (account && native.done))
         throw Error('Finish saving the current ride first.');
       if (signOut) {
         await account?.signOut();

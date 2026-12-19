@@ -118,6 +118,14 @@ async function riderFor(e: Bindings, issuer: string, sub: string) {
     .run();
   return find();
 }
+// Removing a mapping must stop access even while a client has a cached grant.
+async function isActive(e: Bindings, rider: string) {
+  return !!(await e.DB.prepare(
+    "SELECT 1 FROM identities WHERE rider=? AND issuer=?"
+  )
+    .bind(rider, e.OIDC_ISSUER)
+    .first());
+}
 async function mobileClient(e: Bindings, api: OAuthHelpers) {
   const existing = await e.OAUTH_KV.get(phoneKey);
   if (existing) return existing;
@@ -307,8 +315,11 @@ async function route(req: Request, e: Bindings, ctx: ExecutionContext) {
       validateToken: (env) => (aud, token) =>
         auth.validateToken(aud, token, env),
       handler: {
-        fetch(request, env, context) {
-          if (!context.auth.scope.includes("training"))
+        async fetch(request, env, context) {
+          if (
+            !context.auth.scope.includes("training") ||
+            !(await isActive(env, context.props.rider))
+          )
             return Promise.resolve(json({}, 403));
           return serve(request, env, context.props.rider);
         },
@@ -320,7 +331,11 @@ async function route(req: Request, e: Bindings, ctx: ExecutionContext) {
     return auth.fetch(req, e, ctx);
   const token = req.headers.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1];
   const user = token && (await auth.validateToken(app, token, e));
-  if (!user || !user.scope.includes("account"))
+  if (
+    !user ||
+    !user.scope.includes("account") ||
+    !(await isActive(e, user.userId))
+  )
     return json({ error: "Sign in to Crank to continue." }, 401);
   if (path === "/connections") return connections(req, e, api, user.userId);
   return serve(req, e, user.userId);
