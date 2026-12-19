@@ -189,7 +189,7 @@ export function Poster({
         justifyContent: 'space-between',
         gap: 17,
       }}
-      imageStyle={{ borderRadius: 16 }}
+      imageStyle={{ borderRadius: 16, opacity: 0.5 }}
     >
       <View style={{ gap: 6 }}>
         <View style={{ ...css.row, gap: 6 }}>
