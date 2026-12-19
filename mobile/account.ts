@@ -249,12 +249,11 @@ export class Account {
     return next.activate(state, current);
   }
   private async activate(state: any, current?: Account) {
-    const next = this;
-    await next.importOriginal();
-    const setupKey = next.key('tour');
+    await this.importOriginal();
+    const setupKey = this.key('tour');
     if (
       !current &&
-      next.rider !== 'original' &&
+      this.rider !== 'original' &&
       state.version === 0 &&
       !state.rides?.length &&
       !state.connected &&
@@ -262,17 +261,17 @@ export class Account {
     ) {
       await Store.setItem(setupKey, 'ftp');
     }
-    await Store.setItem(next.key('cache'), JSON.stringify(state));
+    await Store.setItem(this.key('cache'), JSON.stringify(state));
     await current?.stop();
     try {
-      await next.save();
+      await this.save();
     } catch (err) {
       if (current) current.closed = false;
       throw err;
     }
     if (deployment.migrateLegacy)
       await Keychain.resetGenericPassword().catch(() => {});
-    return next;
+    return this;
   }
   private async stop() {
     this.closed = true;

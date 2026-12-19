@@ -183,6 +183,7 @@ export function Welcome({
     [code, setCode] = useState('');
   const [error, report] = useState(notice),
     [pending, start] = useState('');
+  const [verified, markVerified] = useState(false);
   const [wait, count] = useState(0);
   const loading = !!pending,
     native = !!nativeAuth?.enabled;
@@ -196,8 +197,10 @@ export function Welcome({
   function back() {
     if (loading) return true;
     report('');
-    if (screen === 'code') go('email');
-    else if (screen === 'email') go('methods');
+    if (screen === 'code') {
+      markVerified(false);
+      go('email');
+    } else if (screen === 'email') go('methods');
     else if (screen === 'methods' && !reauth) go('welcome');
     else if (later) later();
     else return false;
@@ -241,7 +244,10 @@ export function Welcome({
   const valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const verify = () =>
     run('verify', async () => {
-      await nativeAuth!.verify(code, create);
+      if (!verified) {
+        await nativeAuth!.verify(code, create);
+        markVerified(true);
+      }
       await finish(true);
     });
   const feedback = !!error && (
@@ -410,7 +416,7 @@ export function Welcome({
                 key={screen}
                 accessibilityLabel={otp ? 'Verification code' : 'Email address'}
                 autoFocus
-                editable={!loading}
+                editable={!loading && !verified}
                 autoComplete={otp ? 'one-time-code' : 'email'}
                 autoCorrect={false}
                 autoCapitalize="none"
@@ -421,7 +427,7 @@ export function Welcome({
                   if (otp) setCode(s.replace(/\D/g, '').slice(0, 6));
                   else setEmail(s);
                 }}
-                placeholder={otp ? '000000' : 'you@example.com'}
+                placeholder={otp ? '······' : 'you@example.com'}
                 placeholderTextColor={muted}
                 selectionColor={blue}
                 onSubmitEditing={() => {
@@ -437,14 +443,21 @@ export function Welcome({
                   },
                 ]}
               />
+              {feedback}
               <Action
-                title={otp ? 'Verify and continue' : 'Send code'}
+                title={
+                  verified
+                    ? 'Try connecting again'
+                    : otp
+                    ? 'Verify and continue'
+                    : 'Send code'
+                }
                 arrow
                 disabled={loading || (otp ? code.length !== 6 : !valid)}
                 busy={pending === (otp ? 'verify' : 'send')}
                 on={otp ? verify : send}
               />
-              {otp && (
+              {otp && !verified && (
                 <Action
                   quiet
                   title={wait ? 'Resend in ' + wait + 's' : 'Resend code'}
@@ -454,7 +467,7 @@ export function Welcome({
               )}
             </>
           )}
-          {feedback}
+          {methods && feedback}
           {!otp && !reauth && (
             <Action
               quiet

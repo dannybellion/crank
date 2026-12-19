@@ -43,6 +43,7 @@ class RiderAuth(context: ReactApplicationContext) : ReactContextBaseJavaModule(c
             } catch (e: Problem) {
                 promise.reject(e.code, e.message)
             } catch (e: Exception) {
+                android.util.Log.w("CrankAuth", "Sign-in failed: " + e.javaClass.simpleName)
                 promise.reject("connection", "Couldn’t complete sign-in. Check your connection and try again.")
             }
         }
@@ -84,8 +85,9 @@ class RiderAuth(context: ReactApplicationContext) : ReactContextBaseJavaModule(c
         verified()
     }
 
-    private fun verified() {
+    private fun verified(): Any? {
         if (Clerk.session == null) throw Problem("incomplete", "Finish signing in with the browser option.")
+        return null
     }
 
     @ReactMethod

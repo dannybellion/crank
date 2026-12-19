@@ -36,7 +36,7 @@ const titles = [
 const copy = [
   'Your functional threshold power sets the target watts for every interval.',
   'Wake your trainer by turning the pedals. Select it below to use ERG mode during your ride.',
-  'Put on your chest strap or wake your heart rate sensor. Your trainer stays selected.',
+  'Put on your chest strap or wake your heart rate sensor. You can also ride without one.',
   'Connect Intervals.icu to upload saved indoor rides and future workouts automatically. Simulated rides stay in Crank.',
 ];
 type Device = { id: string; name: string };
@@ -66,6 +66,7 @@ export function Setup({
   const i = stages.indexOf(step);
   const [watts, setWatts] = useState(String(ftp)),
     [key, setKey] = useState('');
+  const [searched, setSearched] = useState(false);
   const [busy, lock] = useState(false),
     [error, report] = useState('');
   const next = stages[i + 1] || 'done',
@@ -220,8 +221,8 @@ export function Setup({
                   </T>
                 </Pressable>
               ))}
-            {!picked && !scanning && !!devices.length && !visible.length && (
-              <T c={muted}>No other devices found.</T>
+            {!picked && !scanning && searched && !visible.length && (
+              <T c={muted}>No devices found. Check Bluetooth and try again.</T>
             )}
             <Action
               title={
@@ -234,7 +235,10 @@ export function Setup({
               secondary={!!picked}
               busy={scanning}
               disabled={busy}
-              on={scan}
+              on={() => {
+                setSearched(true);
+                scan();
+              }}
             />
           </View>
         )}
