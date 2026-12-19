@@ -1,13 +1,7 @@
 import React from 'react';
-import {
-  ImageBackground,
-  Pressable,
-  View,
-  Text,
-  StyleSheet,
-} from 'react-native';
+import { Image, Pressable, View, Text, StyleSheet } from 'react-native';
 import { ArrowUpRight } from 'lucide-react-native';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { Workout, stats } from './training';
 import Chart from './Chart';
 import { bg, panel, white, text, edge, muted, blue } from './Palette';
@@ -171,26 +165,62 @@ export function Poster({
   // Measure the poster itself: a tablet sidebar can be narrower than a phone.
   const [cardWidth, setCardWidth] = React.useState(360);
   const compact = cardWidth < 326;
+  const artWidth = Math.min(320, Math.round(cardWidth * 0.72));
   const typeSize = Math.min(
     large || detail ? (title.length > 10 ? 41 : 46) : 38,
     Math.round(cardWidth * 0.109),
   );
 
   const picture = (
-    <ImageBackground
+    <View
       onLayout={({ nativeEvent }) =>
         setCardWidth(Math.floor(nativeEvent.layout.width))
       }
-      source={image}
-      resizeMode="stretch"
       style={{
-        minHeight: detail ? 192 : large ? 207 : 179,
+        minHeight: detail ? 148 : large ? 207 : 179,
         padding: compact ? 16 : 20,
         justifyContent: 'space-between',
         gap: 17,
       }}
-      imageStyle={{ borderRadius: 16, opacity: 0.5 }}
     >
+      <View
+        style={{
+          position: 'absolute',
+          pointerEvents: 'none',
+          right: 0,
+          top: 0,
+          width: artWidth,
+          height: artWidth / 2,
+        }}
+      >
+        <Image
+          source={image}
+          style={{
+            // Inset the faded edges to avoid a one-pixel seam at fractional scales.
+            right: 0,
+            top: 0,
+            width: '99%',
+            height: '99%',
+            position: 'absolute',
+            opacity: 0.5,
+          }}
+        />
+        <Svg key={artWidth} width={artWidth} height={artWidth / 2}>
+          <Defs>
+            <LinearGradient id="left" x1="0" x2="0.65" y1="0" y2="0">
+              <Stop offset="0" stopColor={panel} />
+              <Stop offset="0.3" stopColor={panel} />
+              <Stop offset="1" stopColor={panel} stopOpacity={0} />
+            </LinearGradient>
+            <LinearGradient id="bottom" x1="0" x2="0" y1="0.55" y2="1">
+              <Stop offset="0" stopColor={panel} stopOpacity={0} />
+              <Stop offset="1" stopColor={panel} />
+            </LinearGradient>
+          </Defs>
+          <Rect width="100%" height="100%" fill="url(#left)" />
+          <Rect width="100%" height="100%" fill="url(#bottom)" />
+        </Svg>
+      </View>
       <View style={{ gap: 6 }}>
         <View style={{ ...css.row, gap: 6 }}>
           <View style={{ width: 14, height: 1.5, backgroundColor: color }} />
@@ -251,7 +281,7 @@ export function Poster({
           </View>
         </View>
       )}
-    </ImageBackground>
+    </View>
   );
   return (
     <Pressable
