@@ -7,3 +7,10 @@ node_modules/
 *.apk
 *.log
 local.properties
+.dev.vars.*
+wrangler.local.jsonc
+*.p8
+*.p12
+*.mobileprovision
+*.pem
+*.aab

@@ -307,6 +307,7 @@
 				PRODUCT_NAME = Crank;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
+				SWIFT_OBJC_BRIDGING_HEADER = "Crank/Crank-Bridging-Header.h";
                 TARGETED_DEVICE_FAMILY = "1,2";
 				VERSIONING_SYSTEM = "apple-generic";
 			};
@@ -334,6 +335,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.dannybellion.crank;
 				PRODUCT_NAME = Crank;
 				SWIFT_VERSION = 5.0;
+				SWIFT_OBJC_BRIDGING_HEADER = "Crank/Crank-Bridging-Header.h";
                 TARGETED_DEVICE_FAMILY = "1,2";
 				VERSIONING_SYSTEM = "apple-generic";
 			};

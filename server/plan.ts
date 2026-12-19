@@ -83,17 +83,23 @@ export function expand(input: any[]) {
   add(input);
   return out;
 }
-export async function read(db: D1Database) {
+export async function read(db: D1Database, rider: string) {
   const r = await db
-    .prepare("select * from plan where id=1")
+    .prepare("select * from plans where rider=?")
+    .bind(rider)
     .first<{ version: number; data: string }>();
   return {
     version: r?.version ?? 0,
     plan: r ? (JSON.parse(r.data) as Plan) : structuredClone(initial),
   };
 }
-export async function edit(db: D1Database, kind: string, input: any) {
-  const { version, plan } = await read(db);
+export async function edit(
+  db: D1Database,
+  rider: string,
+  kind: string,
+  input: any
+) {
+  const { version, plan } = await read(db, rider);
   if (input.version != null && input.version !== version)
     throw Error("Calendar changed. Refresh and retry.");
   const lookup = (id: string) => {
@@ -142,9 +148,9 @@ export async function edit(db: D1Database, kind: string, input: any) {
   if (json.length > 1500000) throw Error("Plan full");
   const r = await db
     .prepare(
-      "insert into plan values(1,?,?) on conflict(id) do update set data=excluded.data,version=excluded.version where plan.version=?"
+      "insert into plans values(?,?,?) on conflict(rider) do update set data=excluded.data,version=excluded.version where plans.version=?"
     )
-    .bind(version + 1, json, version)
+    .bind(rider, version + 1, json, version)
     .run();
   if (!r.meta.changes) throw Error("Concurrent edit. Refresh first.");
   return { version: version + 1, result };

@@ -4,26 +4,30 @@ import { z } from "zod";
 import { stats } from "../mobile/training.ts";
 import { read, edit, save, changes, range, search } from "./plan.ts";
 import { encode, ride, type Ride } from "./fit.ts";
-type Env = {
+type Job = { rider: string; id: string; revision: number };
+export type Env = {
   DB: D1Database;
   FILES: R2Bucket;
-  SYNC: Queue<string>;
-  APP: string;
-  MCP: string;
+  SYNC: Queue<Job>;
+  APP?: string;
+  MCP?: string;
   VAULT: string;
 };
-const json = (value: unknown, status = 200) =>
+export const json = (value: unknown, status = 200) =>
   Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
-async function activities(e: Env) {
+type Account = Env & { rider: string };
+async function activities(e: Account) {
   const rows = await e.DB.prepare(
-    "select summary,status from rides order by started desc"
-  ).all<any>();
+    "select summary,status from recordings where rider=? order by started desc"
+  )
+    .bind(e.rider)
+    .all<any>();
   return rows.results.map((r) => ({
     ...JSON.parse(r.summary),
     status: r.status,
   }));
 }
-async function tools(req: Request, e: Env) {
+async function tools(req: Request, e: Account) {
   const server = new McpServer({ name: "crank", version: "1.0.0" });
   function register(
     name: string,
@@ -66,7 +70,7 @@ async function tools(req: Request, e: Env) {
     true,
     async (a) => {
       if (a.activity) {
-        const r = await e.FILES.get(a.activity + ".json");
+        const r = await recording(e, a.activity);
         if (!r) throw Error("Unknown ride");
         const data = await r.json<Ride>();
         const laps: Record<number, number[][]> = {};
@@ -87,7 +91,7 @@ async function tools(req: Request, e: Env) {
           }),
         };
       }
-      const { version, plan } = await read(e.DB);
+      const { version, plan } = await read(e.DB, e.rider);
       const day = (n: number) =>
         new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
       const within = (d: string) =>
@@ -116,7 +120,7 @@ async function tools(req: Request, e: Env) {
     search,
     true,
     async (a) => {
-      const { version, plan } = await read(e.DB);
+      const { version, plan } = await read(e.DB, e.rider);
       return {
         version,
         workouts: plan.workouts
@@ -138,14 +142,14 @@ async function tools(req: Request, e: Env) {
     "Save or revise one reusable workout and optionally schedule it. Existing calendar entries retain their original steps. Preview validates without writing.",
     save,
     false,
-    (a) => edit(e.DB, "save", a)
+    (a) => edit(e.DB, e.rider, "save", a)
   );
   register(
     "plan_training",
     "Atomically schedule, move, replace or remove calendar sessions. Use latest version to prevent duplicate retries. Preview validates without writing.",
     changes,
     false,
-    (a) => edit(e.DB, "plan", a)
+    (a) => edit(e.DB, e.rider, "plan", a)
   );
   const t = new WebStandardStreamableHTTPServerTransport({
     enableJsonResponse: true,
@@ -172,10 +176,12 @@ async function protect(e: Env, key: string) {
   );
   return btoa(String.fromCharCode(...iv, ...new Uint8Array(sealed)));
 }
-async function token(e: Env) {
-  const raw = await e.DB.prepare(
-    "select token from config where id=1"
-  ).first<string>("token");
+async function integration(e: Account) {
+  return e.DB.prepare("select token,revision from integrations where rider=?")
+    .bind(e.rider)
+    .first<{ token: string; revision: number }>();
+}
+async function decrypt(e: Env, raw: string) {
   if (!raw) return "";
   const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
   return new TextDecoder().decode(
@@ -190,41 +196,68 @@ const auth = (key: string) => ({
   Authorization: "Basic " + btoa("API_KEY:" + key),
 });
 const base = "https://intervals.icu/api/v1/athlete/0";
-async function enqueue(e: Env, id: string) {
-  const r = await e.DB.prepare(
-    "update rides set status='Queued' where id=? and status not in ('Synced','Simulation')"
-  )
-    .bind(id)
-    .run();
-  if (r.meta.changes) await e.SYNC.send(id);
+function fileKey(rider: string, id: string, legacy = false) {
+  if (legacy && rider === "original") return id;
+  return "riders/" + rider + "/" + id;
 }
-async function api(req: Request, e: Env) {
-  const path = new URL(req.url).pathname;
-  if (
-    !e.APP ||
-    !e.MCP ||
-    req.headers.get("Authorization") !==
-      "Bearer " + (path === "/mcp" ? e.MCP : e.APP)
+async function recording(e: Account, id: string) {
+  const row = await e.DB.prepare(
+    "select legacy_files from recordings where rider=? and id=?"
   )
-    return json({ error: "Pair Crank in Settings" }, 401);
+    .bind(e.rider, id)
+    .first<{ legacy_files: number }>();
+  if (!row) return null;
+  return e.FILES.get(fileKey(e.rider, id, !!row.legacy_files) + ".json");
+}
+async function enqueue(e: Account, id: string) {
+  const config = await integration(e);
+  if (!config?.token) return;
+  const r = await e.DB.prepare(
+    "update recordings set status='Queued' where rider=? and id=? and status in ('Saved','Failed')"
+  )
+    .bind(e.rider, id)
+    .run();
+  if (!r.meta.changes) return;
+  try {
+    await e.SYNC.send({ rider: e.rider, id, revision: config.revision });
+  } catch (err) {
+    await e.DB.prepare(
+      "update recordings set status='Saved' where rider=? and id=? and status='Queued'"
+    )
+      .bind(e.rider, id)
+      .run();
+    throw err;
+  }
+}
+// Account is constructed only after the transport has authenticated the client.
+export async function accountApi(req: Request, e: Account) {
+  const path = new URL(req.url).pathname;
   if (path === "/mcp") return tools(req, e);
   if (req.method === "GET") {
     if (path === "/state")
       return json({
-        ...(await read(e.DB)),
+        ...(await read(e.DB, e.rider)),
         rides: await activities(e),
-        connected: Boolean(await token(e)),
+        rider: e.rider,
+        connected: Boolean((await integration(e))?.token),
       });
     if (/^\/ride\/[a-zA-Z0-9-]+$/.test(path)) {
-      const file = await e.FILES.get(path.slice(6) + ".json");
-      return file ? new Response(file.body) : json({}, 404);
+      const file = await recording(e, path.slice(6));
+      return file
+        ? new Response(file.body, {
+            headers: {
+              "Cache-Control": "private, no-store",
+              "Content-Type": "application/json",
+            },
+          })
+        : json({}, 404);
     }
   }
   if (req.method !== "POST") return json({}, 404);
   const a: any = await req.json();
   if (path === "/ftp" || path === "/plan") delete a.preview;
   if (path === "/plan" || path === "/ftp")
-    return json(await edit(e.DB, path.slice(1), a));
+    return json(await edit(e.DB, e.rider, path.slice(1), a));
   if (path === "/intervals") {
     const key = z.string().trim().max(256).parse(a.key);
     if (key) {
@@ -232,8 +265,15 @@ async function api(req: Request, e: Env) {
       if (!res.ok)
         return json({ error: "Intervals.icu rejected the API key" }, 400);
     }
-    await e.DB.prepare("insert or replace into config values(1,?)")
-      .bind(await protect(e, key))
+    await e.DB.prepare(
+      "insert into integrations values(?,?,1) on conflict(rider) do update set token=excluded.token,revision=integrations.revision+1"
+    )
+      .bind(e.rider, await protect(e, key))
+      .run();
+    await e.DB.prepare(
+      "update recordings set status='Saved' where rider=? and status='Queued'"
+    )
+      .bind(e.rider)
       .run();
     if (key)
       for (const r of await activities(e))
@@ -251,14 +291,19 @@ async function api(req: Request, e: Env) {
       samples.reduce((n, s) => n + s[1], 0) / samples.length
     );
     const summary = { ...info, avg, seconds: samples.length };
-    const existing = await e.DB.prepare("select status from rides where id=?")
-      .bind(r.id)
+    const existing = await e.DB.prepare(
+      "select status from recordings where rider=? and id=?"
+    )
+      .bind(e.rider, r.id)
       .first();
     if (!existing) {
-      await e.FILES.put(r.id + ".json", JSON.stringify(r));
-      await e.FILES.put(r.id + ".fit", encode(r));
-      await e.DB.prepare("insert or ignore into rides values(?,?,?,?)")
+      await e.FILES.put(fileKey(e.rider, r.id) + ".json", JSON.stringify(r));
+      await e.FILES.put(fileKey(e.rider, r.id) + ".fit", encode(r));
+      await e.DB.prepare(
+        "insert or ignore into recordings(rider,id,summary,status,started) values(?,?,?,?,?)"
+      )
         .bind(
+          e.rider,
           r.id,
           JSON.stringify(summary),
           r.sim ? "Simulation" : "Saved",
@@ -266,68 +311,79 @@ async function api(req: Request, e: Env) {
         )
         .run();
     }
-    if (
-      !r.sim &&
-      (await token(e)) &&
-      (!existing || existing.status === "Saved")
-    )
+    if (!r.sim && (!existing || existing.status === "Saved"))
       await enqueue(e, r.id);
     return json({ ok: true });
   }
   return json({}, 404);
 }
-export default {
-  async fetch(req: Request, e: Env) {
+export async function serve(req: Request, env: Env, rider: string) {
+  try {
+    return await accountApi(req, { ...env, rider });
+  } catch (err) {
+    return json(
+      {
+        error:
+          err instanceof z.ZodError
+            ? "Invalid request"
+            : "Could not save. Refresh and try again.",
+      },
+      400
+    );
+  }
+}
+
+// Optional compatibility for the installed single-rider clients, restricted to their old API.
+export function legacy(req: Request, e: Env) {
+  const key = new URL(req.url).pathname === "/mcp" ? e.MCP : e.APP;
+  return key && req.headers.get("Authorization") === "Bearer " + key
+    ? serve(req, e, "original")
+    : null;
+}
+export async function queue(batch: MessageBatch<Job | string>, env: Env) {
+  for (const m of batch.messages) {
+    const { id, rider, revision } =
+      typeof m.body === "string"
+        ? { id: m.body, rider: "original", revision: 1 }
+        : m.body;
+    const e = { ...env, rider };
+    const row = await e.DB.prepare(
+      "select * from recordings where rider=? and id=? and status='Queued'"
+    )
+      .bind(rider, id)
+      .first<{ legacy_files: number; summary: string }>();
+    if (!row) continue;
+    const config = await integration(e);
+    if (!config?.token || config.revision !== revision) continue;
+    const finish = (status: string) =>
+      e.DB.prepare(
+        "update recordings set status=? where rider=? and id=? and status='Queued' and exists(select 1 from integrations where rider=? and revision=?)"
+      )
+        .bind(status, rider, id, rider, revision)
+        .run();
     try {
-      return await api(req, e);
-    } catch (err) {
-      if (!(err instanceof z.ZodError)) console.error(err instanceof Error ? err.message : "Request failed");
-      return json(
-        {
-          error:
-            err instanceof z.ZodError
-              ? err.issues[0].message
-              : "Could not save. Refresh and try again.",
-        },
-        400
+      const key = await decrypt(e, config.token);
+      const file = await e.FILES.get(
+        fileKey(rider, id, !!row.legacy_files) + ".fit"
       );
+      if (!file) throw Error();
+      const body = new FormData();
+      body.set("file", new Blob([await file.arrayBuffer()]), id + ".fit");
+      const externalId = rider === "original" ? id : rider + "-" + id;
+      const res = await fetch(
+        base +
+          "/activities?name=" +
+          encodeURIComponent(JSON.parse(row.summary).name) +
+          "&external_id=" +
+          encodeURIComponent(externalId),
+        { method: "POST", headers: auth(key), body }
+      );
+      if (!res.ok || ((await res.json()) as { error?: string })?.error)
+        throw Error();
+      await finish("Synced");
+    } catch {
+      if (m.attempts < 5) m.retry({ delaySeconds: 30 * m.attempts });
+      else await finish("Failed");
     }
-  },
-  async queue(batch: MessageBatch<string>, e: Env) {
-    for (const m of batch.messages) {
-      const id = m.body;
-      const row = await e.DB.prepare("select * from rides where id=?")
-        .bind(id)
-        .first<any>();
-      if (!row || ["Synced", "Simulation"].includes(row.status)) continue;
-      try {
-        const key = await token(e);
-        if (!key) throw Error();
-        const file = await e.FILES.get(id + ".fit");
-        if (!file) throw Error();
-        const body = new FormData();
-        body.set("file", new Blob([await file.arrayBuffer()]), id + ".fit");
-        const res = await fetch(
-          base +
-            "/activities?name=" +
-            encodeURIComponent(JSON.parse(row.summary).name) +
-            "&external_id=" +
-            id,
-          { method: "POST", headers: auth(key), body }
-        );
-        if (!res.ok) throw Error();
-        const response: any = await res.json();
-        if (response?.error) throw Error();
-        await e.DB.prepare("update rides set status='Synced' where id=?")
-          .bind(id)
-          .run();
-      } catch {
-        if (m.attempts < 5) m.retry({ delaySeconds: 30 * m.attempts });
-        else
-          await e.DB.prepare("update rides set status='Failed' where id=?")
-            .bind(id)
-            .run();
-      }
-    }
-  },
-};
+  }
+}

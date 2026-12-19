@@ -8,12 +8,17 @@ import {
 import { NativeModules, Text } from 'react-native';
 import Store from '@react-native-async-storage/async-storage';
 import App from '../App';
+import {initial} from '../training';
+const prefix='crank:https://crank.test:tester:';
+const originalFetch=globalThis.fetch;
+jest.mock('../deployment',()=>({deployment:{origin:'https://crank.test',migrateLegacy:false}}));
+jest.mock('react-native-app-auth',()=>({}));
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
 );
 jest.mock('react-native-keychain', () => ({
-  getGenericPassword: async () => false,
+  getGenericPassword: async () => ({username:'crank',password:JSON.stringify({rider:'tester',clientId:'phone',accessToken:'access',refreshToken:'refresh',expires:Date.now()+3600000})}),
 }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaProvider: 'Provider',
@@ -50,6 +55,8 @@ const texts = () => app.root.findAllByType(Text).map(t => t.props.children);
 beforeEach(async () => {
   jest.useFakeTimers();
   await Store.clear();
+  globalThis.fetch=jest.fn().mockRejectedValue(Error('Offline'));
+  await Store.setItem(prefix+'cache',JSON.stringify({plan:initial,version:0,rides:[],connected:false,rider:'tester'}));
   NativeModules.Ride = {
     call: jest.fn(async (op: string) =>
       JSON.stringify(op === 'devices' ? [trainer] : {}),
@@ -61,6 +68,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await act(async () => app.unmount());
+  globalThis.fetch=originalFetch;
   jest.useRealTimers();
 });
 
@@ -81,7 +89,7 @@ it('confirms trainer selection in the scan result after tapping Use as trainer',
   await scan();
   await press(button('Use as trainer')!);
   expect(texts().filter(t => t === trainer.name)).toHaveLength(2);
-  expect(JSON.parse((await Store.getItem('devices'))!)).toMatchObject({
+  expect(JSON.parse((await Store.getItem(prefix+'devices'))!)).toMatchObject({
     trainer: trainer.id,
     sim: false,
   });
@@ -110,7 +118,7 @@ it('confirms the HR role independently and allows a change of role', async () =>
 
 it('shows a saved trainer after scanning again and explains simulation', async () => {
   await Store.setItem(
-    'devices',
+    prefix+'devices',
     JSON.stringify({
       trainer: trainer.id,
       trainerName: trainer.name,

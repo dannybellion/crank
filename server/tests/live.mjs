@@ -1,13 +1,18 @@
-import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import assert from "node:assert/strict";
-const base = "https://crank-training.velora-build.workers.dev";
-const headers = (k) => ({
-  Authorization:
-    "Bearer " +
-    readFileSync(process.env.HOME + "/.config/crank/" + k, "utf8").trim(),
-});
+const base = process.env.CRANK_ORIGIN;
+if (
+  !base ||
+  new URL(base).protocol !== "https:" ||
+  new URL(base).origin !== base
+)
+  throw Error("Set CRANK_ORIGIN to your HTTPS test origin");
+const headers = (k) => {
+  const token = process.env["CRANK_" + k.toUpperCase() + "_TOKEN"];
+  if (!token) throw Error("Missing test access token for " + k);
+  return { Authorization: "Bearer " + token };
+};
 const c = new Client({ name: "crank-check", version: "1" });
 await c.connect(
   new StreamableHTTPClientTransport(new URL(base + "/mcp"), {

@@ -1,0 +1,294 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+import {
+  Miniflare,
+  convertV4MiniflareOptions,
+  Response as WorkerResponse,
+} from "miniflare";
+import { readFileSync } from "node:fs";
+import { generateKeyPairSync, createHash, sign } from "node:crypto";
+
+const origin = "https://crank.test",
+  issuer = "https://login.test",
+  redirect = "com.crank.training:/oauth";
+const encode = (value) =>
+  Buffer.from(JSON.stringify(value)).toString("base64url");
+const challenge = (s) => createHash("sha256").update(s).digest("base64url");
+const json = (body) => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+const auth = (token) => ({ headers: { Authorization: "Bearer " + token } });
+test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocation", async (t) => {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+  });
+  let nonce,
+    verifierHash,
+    subject = "rider-a";
+  const bundle = await build({
+    entryPoints: ["worker.ts"],
+    bundle: true,
+    write: false,
+    external: ["node:*", "cloudflare:*"],
+    platform: "neutral",
+    conditions: ["worker", "workerd", "browser"],
+    mainFields: ["module", "main"],
+    format: "esm",
+  });
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: true,
+      script: bundle.outputFiles[0].text,
+      compatibilityDate: "2026-10-01",
+      compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
+      d1Databases: ["DB"],
+      kvNamespaces: ["OAUTH_KV"],
+      bindings: {
+        PUBLIC_ORIGIN: origin,
+        OIDC_ISSUER: issuer,
+        OIDC_CLIENT_ID: "test-client",
+        OIDC_CLIENT_SECRET: "test-only",
+      },
+      outboundService: async (req) => {
+        const u = new URL(req.url);
+        assert.equal(u.origin, issuer);
+        if (u.pathname === "/.well-known/openid-configuration")
+          return WorkerResponse.json({
+            issuer,
+            authorization_endpoint: issuer + "/login",
+            token_endpoint: issuer + "/token",
+            jwks_uri: issuer + "/keys",
+            id_token_signing_alg_values_supported: ["RS256"],
+          });
+        if (u.pathname === "/keys")
+          return WorkerResponse.json({
+            keys: [
+              {
+                ...publicKey.export({ format: "jwk" }),
+                kid: "one",
+                alg: "RS256",
+              },
+            ],
+          });
+        assert.equal(u.pathname, "/token");
+        const p = new URLSearchParams(await req.text());
+        assert.equal(challenge(p.get("code_verifier")), verifierHash);
+        const now = Math.floor(Date.now() / 1000);
+        const payload =
+          encode({ alg: "RS256", kid: "one" }) +
+          "." +
+          encode({
+            sub: subject,
+            iss: issuer,
+            aud: "test-client",
+            iat: now,
+            exp: now + 120,
+            nonce,
+          });
+        return WorkerResponse.json({
+          access_token: "test-identity",
+          token_type: "bearer",
+          id_token:
+            payload +
+            "." +
+            sign("sha256", Buffer.from(payload), privateKey).toString(
+              "base64url"
+            ),
+        });
+      },
+    })
+  );
+  t.after(() => mf.dispose());
+  const db = await mf.getD1Database("DB");
+  await db.exec(
+    readFileSync("schema.sql", "utf8")
+      .replace(/^--.*$/gm, "")
+      .replaceAll("\n", " ")
+      .replaceAll(";", ";\n")
+      .trim()
+  );
+  await db
+    .prepare("INSERT INTO identities VALUES(?,?,?)")
+    .bind(issuer, subject, "original")
+    .run();
+  const req = (path, options = {}) =>
+    mf.dispatchFetch(origin + path, { ...options, redirect: "manual" });
+  const check = async (r, status = 200) => {
+    if (r.status !== status)
+      assert.fail(
+        "Expected " +
+          status +
+          " got " +
+          r.status +
+          " " +
+          (await r.text()).slice(0, 230)
+      );
+    return r;
+  };
+  const discovery = await (
+    await check(await req("/.well-known/oauth-authorization-server"))
+  ).json();
+  assert.equal(discovery.issuer, origin);
+  const unauth = await check(await req("/mcp"), 401);
+  assert.match(
+    unauth.headers.get("www-authenticate"),
+    /oauth-protected-resource/
+  );
+  const meta = await (
+    await check(await req("/.well-known/oauth-protected-resource/mcp"))
+  ).json();
+  assert.equal(meta.resource, origin + "/mcp");
+  const phone = (await (await check(await req("/mobile-client"))).json())
+    .clientId;
+  const callback = "https://claude.ai/api/mcp/auth_callback";
+  const connector = (
+    await (
+      await check(
+        await req(
+          "/oauth/register",
+          json({
+            client_name: "Test connector",
+            redirect_uris: [callback],
+            token_endpoint_auth_method: "none",
+            grant_types: ["authorization_code", "refresh_token"],
+          })
+        ),
+        201
+      )
+    ).json()
+  ).client_id;
+  const tokenReq = (values) =>
+    req("/oauth/token", {
+      method: "POST",
+      body: new URLSearchParams(values),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    });
+  async function login(
+    mobile,
+    { denied = false, uninvited = false, wrongAudience = false } = {}
+  ) {
+    const client_id = mobile ? phone : connector,
+      redirect_uri = mobile ? redirect : callback;
+    const resource = origin + (mobile || wrongAudience ? "/app" : "/mcp");
+    const code_verifier = crypto.randomUUID() + crypto.randomUUID();
+    const start =
+      "/authorize?" +
+      new URLSearchParams({
+        response_type: "code",
+        client_id,
+        redirect_uri,
+        scope: (mobile ? "account" : "training") + " offline_access",
+        resource,
+        state: "check",
+        code_challenge: challenge(code_verifier),
+        code_challenge_method: "S256",
+      });
+    const prompt = await req(start);
+    if (wrongAudience) return check(prompt, 400);
+    await check(prompt);
+    const handle = (await prompt.text()).match(
+      /name="handle" value="([^"]+)"/
+    )[1];
+    const cookie = (r) =>
+      r.headers
+        .getSetCookie()
+        .map((v) => v.split(";")[0])
+        .join("; ");
+    const allow = await check(
+      await req("/authorize", {
+        method: "POST",
+        headers: {
+          Cookie: cookie(prompt),
+          Origin: origin,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({
+          handle,
+          decision: denied ? "deny" : "approve",
+        }),
+      }),
+      303
+    );
+    const url = new URL(allow.headers.get("location"));
+    if (denied)
+      return assert.equal(url.searchParams.get("error"), "access_denied");
+    assert.equal(url.origin, issuer);
+    nonce = url.searchParams.get("nonce");
+    verifierHash = url.searchParams.get("code_challenge");
+    const go = await req(
+      "/callback?" +
+        new URLSearchParams({
+          state: url.searchParams.get("state"),
+          code: "mock",
+        }),
+      { headers: { Cookie: cookie(allow) } }
+    );
+    if (uninvited) return check(go, 403);
+    await check(go, 303);
+    const next = new URL(go.headers.get("location"));
+    assert.equal(next.searchParams.get("state"), "check");
+    const args = {
+      grant_type: "authorization_code",
+      client_id,
+      code: next.searchParams.get("code"),
+      code_verifier,
+      redirect_uri,
+      resource,
+    };
+    const response = await check(await tokenReq(args));
+    const tokens = await response.json();
+    assert.ok(tokens.refresh_token);
+    return tokens;
+  }
+  await login(false, { wrongAudience: true });
+  await login(false, { denied: true });
+  subject = "stranger";
+  await login(true, { uninvited: true });
+  subject = "rider-a";
+  const app = await login(true);
+  const mcp = await login(false);
+  assert.equal(
+    (await (await check(await req("/state", auth(app.access_token)))).json())
+      .rider,
+    "original"
+  );
+  await check(await req("/state", auth(mcp.access_token)), 401);
+  await check(await req("/mcp", auth(app.access_token)), 401);
+  const call = () =>
+    req("/mcp", {
+      ...json({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      headers: {
+        ...auth(mcp.access_token).headers,
+        Accept: "application/json, text/event-stream",
+        "Content-Type": "application/json",
+      },
+    });
+  assert.equal(
+    (await (await check(await call())).json()).result.tools.length,
+    4
+  );
+  const renewed = await (
+    await check(
+      await tokenReq({
+        grant_type: "refresh_token",
+        refresh_token: app.refresh_token,
+        client_id: phone,
+      })
+    )
+  ).json();
+  const session = auth(renewed.access_token);
+  const grants = await (await check(await req("/connections", session))).json();
+  assert.equal(grants.length, 1);
+  assert.equal(grants[0].host, "claude.ai");
+  await check(
+    await req("/connections", {
+      ...json({ id: grants[0].id }),
+      headers: { ...session.headers, "Content-Type": "application/json" },
+    })
+  );
+  await check(await call(), 401);
+  await check(await req("/state", session));
+});

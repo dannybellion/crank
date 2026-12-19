@@ -23,7 +23,7 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 import Store from '@react-native-async-storage/async-storage';
-import * as Keychain from 'react-native-keychain';
+import {Account, SignInRequired, recordingKey} from './account';
 import {
   CalendarDays,
   Layers,
@@ -169,26 +169,6 @@ async function permissions() {
     await PermissionsAndroid.request(p.POST_NOTIFICATIONS);
 }
 const notify = (e: any) => Alert.alert('Crank', e.message ?? String(e));
-const api = 'https://crank-training.velora-build.workers.dev';
-async function request(path: string, data?: unknown, token?: string) {
-  const key = await Keychain.getGenericPassword();
-  const secret = token || (key && key.password);
-  if (!secret) throw Error('Enter your pairing code in Settings first.');
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
-  const r = await fetch(api + '/' + path, {
-    headers: {
-      Authorization: 'Bearer ' + secret,
-      'Content-Type': 'application/json',
-    },
-    method: data ? 'POST' : 'GET',
-    signal: controller.signal,
-    body: data ? JSON.stringify(data) : undefined,
-  }).finally(() => clearTimeout(timer));
-  const value = await r.json();
-  if (!r.ok) throw Error(value.error || 'Unable to reach Crank');
-  return value;
-}
 function Player({ r }: { r: any }) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -581,7 +561,13 @@ function Player({ r }: { r: any }) {
     </ScrollView>
   );
 }
-function Home() {
+type Connection = {id:string;host:string;created:number};
+function Home({account,login,logout}: {account:Account;login:()=>void;logout:()=>void}) {
+  const request=account.request.bind(account);
+  const cacheKey=account.key('cache'), devicesKey=account.key('devices'), pendingPrefix=account.key('ride:');
+  const [connections,setConnections]=useState<Connection[]|null>(null);
+  const [loaded,setLoaded]=useState(false);
+
   const { width } = useWindowDimensions(),
     wide = width > 700,
     splitCalendar = width >= 1000;
@@ -591,7 +577,7 @@ function Home() {
   const [plan, setPlan] = useState<Plan>(initial),
     [version, setVersion] = useState(0),
     [rides, setRides] = useState<any[]>([]),
-    [status, setStatus] = useState('Local'),
+    [status, setStatus] = useState('Syncing'),
     [connected, setConnected] = useState(false);
   const [chosen, choose] = useState<Workout>(),
     [session, pick] = useState<Session>(),
@@ -599,7 +585,7 @@ function Home() {
     [live, setLive] = useState<any>(),
     [summary, show] = useState<any>();
   const [ftp, setFtp] = useState(''),
-    [code, setCode] = useState(''),
+
     [key, setKey] = useState(''),
     [devices, setDevices] = useState<any[]>([]),
     [scanning, scan] = useState(false),
@@ -616,7 +602,7 @@ function Home() {
   const options = (v: any) => {
     const o = { ...opts, ...v };
     setOpts(o);
-    Store.setItem('devices', JSON.stringify(o));
+    Store.setItem(devicesKey, JSON.stringify(o));
   };
   function apply(data: any) {
     setPlan(data.plan);
@@ -630,27 +616,26 @@ function Home() {
     setBusy(true);
     try {
       const pending = (await Store.getAllKeys()).filter(k =>
-        k.startsWith('ride:'),
+        k.startsWith(pendingPrefix),
       );
       const local = await Promise.all(
         pending.map(async id => JSON.parse((await Store.getItem(id))!)),
       );
-      const k = await Keychain.getGenericPassword();
-      if (k) {
+
         for (const item of local) {
           await request('ride', item);
-          await Store.removeItem('ride:' + item.id);
+          await Store.removeItem(pendingPrefix + item.id);
         }
         const state = await request('state');
         apply(state);
-        await Store.setItem('cache', JSON.stringify(state));
+        await Store.setItem(cacheKey, JSON.stringify(state));
         setStatus('Synced');
-      } else setStatus('Local');
-    } catch {
-      setStatus('Offline');
+      setLoaded(true);
+    } catch (error) {
+      setStatus(error instanceof SignInRequired?'Sign in again':'Offline');
     } finally {
       const pending = (await Store.getAllKeys()).filter(k =>
-        k.startsWith('ride:'),
+        k.startsWith(pendingPrefix),
       );
       const local = await Promise.all(
         pending.map(async id => JSON.parse((await Store.getItem(id))!)),
@@ -679,11 +664,12 @@ function Home() {
   }
   useEffect(() => {
     async function init() {
-      const cache = await Store.getItem('cache');
-      if (cache) apply(JSON.parse(cache));
-      const local = await Store.getItem('localFtp');
-      if (local && !cache) setPlan(p => ({ ...p, ftp: +local }));
-      const o = await Store.getItem('devices');
+      const cache = await Store.getItem(cacheKey);
+      if (cache) {
+        apply(JSON.parse(cache));
+        setLoaded(true);
+      }
+      const o = await Store.getItem(devicesKey);
       if (o) setOpts(JSON.parse(o));
       await refresh();
     }
@@ -703,10 +689,13 @@ function Home() {
           saving.current = true;
           const ride = await call('result');
           if (ride.samples?.length) {
-            await Store.setItem('ride:' + ride.id, JSON.stringify(ride));
+            const key=recordingKey(ride);
+            await Store.setItem(key,JSON.stringify(ride));
+            if(key===pendingPrefix+ride.id){
             home(0);
             show(ride);
             setDay(date(new Date(ride.started)));
+            }
           }
           await call('clear');
           setLive(undefined);
@@ -726,17 +715,15 @@ function Home() {
       sub.remove();
     };
   }, []);
-  async function pair() {
-    try {
-      const value = code.trim().toLowerCase();
-      if (!value) throw Error('Enter your private pairing code.');
-      await request('state', undefined, value);
-      await Keychain.setGenericPassword('crank', value);
-      setCode('');
-      await refresh();
-    } catch (e) {
-      notify(e);
-    }
+  async function loadConnections(){
+    try {setConnections(await request('connections'));}
+    catch(error){notify(error);}
+  }
+  function signOut(){
+    Alert.alert('Sign out of Crank?', 'Unsent rides stay on this device until you sign back in to this account.',[
+      {text:'Cancel',style:'cancel'},
+      {text:'Sign out',onPress:logout},
+    ]);
   }
   async function change(c: any) {
     try {
@@ -759,6 +746,7 @@ function Home() {
       const started = Date.now();
       await call('start', {
         ...opts,
+        owner:account.prefix,
         steps: chosen!.steps,
         ftp: plan.ftp,
         name: chosen!.name,
@@ -800,6 +788,11 @@ function Home() {
     return () => sub.remove();
   }, [page, summary, tab, live, chosen, move]);
   if (live) return <Player r={live} />;
+  if(!loaded)return <View style={{...css.grow,padding:26,justifyContent:'center',gap:18}}>
+    <Logo/>
+    <T b size={22}>{busy?'Loading your calendar…':'Connect to load your workouts'}</T>
+    {!busy && <><Btn title={status==='Sign in again'?'Sign in':'Try again'} on={status==='Sign in again'?login:refresh}/><Btn title="Sign out" on={signOut}/></>}
+  </View>;
   const f = plan.ftp;
   const open = (w: Workout, s?: Session) => {
     choose(w);
@@ -1482,13 +1475,8 @@ function Home() {
                 try {
                   if (!Number.isInteger(+ftp) || +ftp < 50 || +ftp > 600)
                     throw Error('Choose 50–600 W');
-                  if (await Keychain.getGenericPassword()) {
-                    await request('ftp', { ftp: +ftp, version });
-                    await refresh();
-                  } else {
-                    await Store.setItem('localFtp', ftp);
-                    setPlan({ ...plan, ftp: +ftp });
-                  }
+                  await request('ftp', { ftp: +ftp, version });
+                  await refresh();
                   setFtp('');
                   Alert.alert('FTP saved');
                 } catch (e) {
@@ -1500,22 +1488,29 @@ function Home() {
         </View>
         {deviceSettings}
         <View style={css.card}>
-          {label('Crank cloud · ' + status)}
-          <TextInput
-            style={css.input}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            value={code}
-            placeholderTextColor={muted}
-            onChangeText={setCode}
-            placeholder="Private pairing code"
-          />
-          <Btn title="Pair this device" on={pair} />
-          <T c={muted}>
-            Pair to sync your calendar and MCP library. Your cloud FTP will
-            replace local FTP.
-          </T>
+          {label('Account · '+status)}
+          <T>Rider {account.rider.slice(0,8)}</T>
+          {account.legacy || status==='Sign in again' ? (
+            <>
+              <T>Sign in to keep syncing your workouts and rides.</T>
+              <Btn title="Sign in" on={login} primary/>
+            </>
+          ): (
+            <>
+              <Btn title="Connected apps" on={loadConnections} />
+              {connections?.length===0 && <T c={muted}>No training apps connected.</T>}
+              {connections?.map(c=>(
+                <View style={css.space} key={c.id}>
+                  <View style={css.grow}><T b>{c.host}</T><T c={muted} size={12}>{new Date(c.created*1000).toLocaleDateString()}</T></View>
+                  <Btn small title="Revoke" on={()=>Alert.alert('Revoke access?',c.host+' will lose access to your training data.',[
+                    {text:'Cancel',style:'cancel'},
+                    {text:'Revoke',onPress:()=>request('connections',{id:c.id}).then(loadConnections).catch(notify)},
+                  ])}/>
+                </View>
+              ))}
+            </>
+          )}
+          <Btn title="Sign out" on={signOut}/>
         </View>
         <View style={css.card}>
           {label(
@@ -1577,7 +1572,7 @@ function Home() {
             <Smartphone size={15} color={muted} />
           )}
           <T size={12} c={muted}>
-            {status === 'Local' ? 'On device' : status}
+            {status}
           </T>
         </Pressable>
       </View>
@@ -1649,12 +1644,58 @@ function Home() {
     </View>
   );
 }
+function Rider(){
+  const [account,setAccount]=useState<Account|null>();
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  const [generation,setGeneration]=useState(0);
+  useEffect(()=>{
+    Account.restore().then(setAccount).catch(()=>{setMessage('Could not open your saved sign-in.');setAccount(null);});
+  },[]);
+  async function change(signOut=false){
+    if(busy)return;
+    setBusy(true);
+    setMessage('');
+    try{
+      const native=await call('state');
+      if(account && (native.active||native.done))throw Error('Finish saving the current ride first.');
+      if(signOut){
+        await account?.signOut();
+        setAccount(null);
+      }else{
+        const next=await Account.signIn(account||undefined);
+        setAccount(next);
+      }
+      setGeneration(n=>n+1);
+    }catch(error:any){
+      const detail=error.message?.startsWith('This is a different rider')||error.message?.startsWith('Finish saving')||error.message?.startsWith('Set your Crank')?error.message:
+        signOut?'Could not sign out. Please try again.':'Sign-in did not finish. Check your connection and try again.';
+      if(account)Alert.alert('Crank',detail);
+      else setMessage(detail);
+    }finally{setBusy(false);}
+  }
+  if(account===undefined)return <View style={{...css.grow,alignItems:'center',justifyContent:'center'}}><Logo/></View>;
+  if(account)return <Home key={generation} account={account} login={()=>change()} logout={()=>change(true)}/>;
+  return <ScrollView contentContainerStyle={{flexGrow:1,padding:26,justifyContent:'space-between',width:'100%',maxWidth:510,alignSelf:'center',gap:40}}>
+    <Logo/>
+    <View style={{gap:12}}>
+      <Chart w={initial.workouts[1]} mini height={70} accent={blue} f={200}/>
+      <T display size={50} lines={2} style={{lineHeight:52,marginTop:12}}>SIGN IN TO RIDE</T>
+      <T size={16} c={muted}>Sign in to bring your workouts, calendar and ride history to this device. Once synced, you can ride offline.</T>
+    </View>
+    <View style={{gap:14}}>
+      {!!message && <T c={red}>{message}</T>}
+      <Btn primary title={busy?'Signing in…':'Sign in to Crank'} on={()=>change()}/>
+      <T c={muted} size={12} style={{textAlign:'center'}}>Sign-in opens in your browser.</T>
+    </View>
+  </ScrollView>;
+}
 export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar barStyle="light-content" backgroundColor={bg} />
       <SafeAreaView style={{ backgroundColor: bg, flex: 1 }}>
-        <Home />
+        <Rider />
       </SafeAreaView>
     </SafeAreaProvider>
   );

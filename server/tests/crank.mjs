@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { Decoder, Stream } from "@garmin/fitsdk";
-import service from "../index.ts";
+import { legacy, queue, serve } from "../index.ts";
 import { initial, stats, target } from "../../mobile/training.ts";
 function setup() {
   const db = new DatabaseSync(":memory:");
@@ -38,15 +38,19 @@ function setup() {
     },
     FILES: {
       put: (k, v) => files.set(k, v),
-      get: (k) => ({
-        arrayBuffer: () => files.get(k),
-        json: () => JSON.parse(files.get(k)),
-      }),
+      get: (k) =>
+        !files.has(k)
+          ? null
+          : {
+              body: files.get(k),
+              arrayBuffer: () => files.get(k),
+              json: () => JSON.parse(files.get(k)),
+            },
     },
     SYNC: { send: (id) => queued.push(id) },
   };
   const api = async (path, body, token = "phone") =>
-    service.fetch(
+    legacy(
       new Request("https://test/" + path, {
         method: body ? "POST" : "GET",
         headers: {
@@ -57,7 +61,7 @@ function setup() {
         body: JSON.stringify(body),
       }),
       e
-    );
+    ) ?? new Response(null, { status: 401 });
   const tool = async (name, input) =>
     (
       await (
@@ -169,7 +173,9 @@ test("FIT round trip, queued sync, retries, no simulation exports", async (t) =>
     ],
   };
   assert.ok((await api("ride", ride)).ok);
-  const d = new Decoder(Stream.fromByteArray(files.get("ride-123.fit")));
+  const d = new Decoder(
+    Stream.fromByteArray(files.get("riders/original/ride-123.fit"))
+  );
   assert.ok(d.checkIntegrity());
   const { messages, errors } = d.read();
   assert.equal(errors.length, 0);
@@ -188,17 +194,17 @@ test("FIT round trip, queued sync, retries, no simulation exports", async (t) =>
   });
   assert.ok((await api("intervals", { key: "example" })).ok);
   assert.notEqual(
-    db.prepare("select token from config").get().token,
+    db.prepare("select token from integrations").get().token,
     "example"
   );
   await api("ride", ride);
   await api("ride", { ...ride, id: "ride-456", sim: true });
-  assert.deepEqual(queued, [ride.id]);
+  assert.deepEqual(queued, [{ rider: "original", id: ride.id, revision: 1 }]);
   let retries = 0;
   const batch = {
     messages: [
       {
-        body: ride.id,
+        body: queued[0],
         attempts: 1,
         retry() {
           retries++;
@@ -206,13 +212,109 @@ test("FIT round trip, queued sync, retries, no simulation exports", async (t) =>
       },
     ],
   };
-  await service.queue(batch, e);
+  await queue(batch, e);
   assert.equal(retries, 1);
-  await service.queue(batch, e);
-  await service.queue(batch, e);
+  await queue(batch, e);
+  await queue(batch, e);
   assert.equal(uploads, 2);
   assert.equal(
-    db.prepare("select status from rides where id=?").get(ride.id).status,
+    db.prepare("select status from recordings where id=?").get(ride.id).status,
     "Synced"
   );
+});
+
+const ride = (power) => ({
+  id: "ride-111",
+  name: "R" + power,
+  sim: false,
+  ftp: 250,
+  started: Date.now(),
+  samples: [[0, power, 70, 120, 200, 0]],
+});
+function account(e, rider) {
+  return async (path, body) =>
+    serve(
+      new Request("https://test/" + path, {
+        method: body ? "POST" : "GET",
+        body: JSON.stringify(body),
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+      }),
+      e,
+      rider
+    );
+}
+test("separate personal plans, files, MCP activity access, credentials and export jobs", async (t) => {
+  const { e, files, queued } = setup();
+  const a = account(e, "one"),
+    b = account(e, "two");
+  await a("ftp", { ftp: 278, version: 0, rider: "two" });
+  assert.equal((await b("state").then((r) => r.json())).plan.ftp, 200);
+  await a("ride", ride(250));
+  assert.equal((await b("ride/ride-111")).status, 404);
+  const getLap = (client) =>
+    client("mcp", {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "get_training", arguments: { activity: "ride-111" } },
+    })
+      .then((r) => r.json())
+      .then((r) => r.result);
+  assert.equal((await getLap(b)).isError, true);
+  await b("ride", ride(144));
+  assert.equal((await getLap(b)).structuredContent.laps[0].power, 144);
+  assert.equal((await getLap(a)).structuredContent.laps[0].power, 250);
+  assert.equal(files.size, 4);
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.includes("/activities"))
+      sent.push([
+        new URL(url).searchParams.get("external_id"),
+        atob(init.headers.Authorization.slice(6)),
+        new Decoder(
+          Stream.fromByteArray(
+            new Uint8Array(await init.body.get("file").arrayBuffer())
+          )
+        ).read().messages.recordMesgs[0].power,
+      ]);
+    return Response.json({});
+  });
+  await a("intervals", { key: "one-key" });
+  await b("intervals", { key: "two-key" });
+  await a("intervals", { key: "" });
+  await queue({ messages: queued.map((body) => ({ body, attempts: 5 })) }, e);
+  assert.deepEqual(sent, [["two-ride-111", "API_KEY:two-key", 144]]);
+  assert.equal(
+    (await a("state").then((r) => r.json())).rides[0].status,
+    "Saved"
+  );
+});
+test("single rider import is repeatable and retains old file access only for the original account", async () => {
+  const { db, files, api, e } = setup();
+  db.exec(
+    "CREATE TABLE plan(id INTEGER PRIMARY KEY, version INTEGER,data TEXT); CREATE TABLE rides(id TEXT PRIMARY KEY,summary TEXT,status TEXT,started INTEGER); CREATE TABLE config(id INTEGER PRIMARY KEY,token TEXT);"
+  );
+  db.prepare("INSERT INTO plan VALUES(1,5,?)").run(
+    JSON.stringify({ ...initial, ftp: 267 })
+  );
+  db.prepare("INSERT INTO rides VALUES(?,?,?,?)").run(
+    "ride-111",
+    JSON.stringify({ id: "ride-111" }),
+    "Synced",
+    1
+  );
+  files.set("ride-111.json", JSON.stringify(ride(207)));
+  const migrate = () =>
+    db.exec(readFileSync("migrations/import-single-rider.sql", "utf8"));
+  migrate();
+  assert.equal((await api("state")).status, 200);
+  assert.equal((await api("state").then((r) => r.json())).plan.ftp, 267);
+  assert.equal((await api("ride/ride-111")).status, 200);
+  await api("ftp", { version: 5, ftp: 270 });
+  migrate();
+  assert.equal((await api("state").then((r) => r.json())).plan.ftp, 270);
+  assert.equal((await account(e, "other")("ride/ride-111")).status, 404);
 });

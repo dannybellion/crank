@@ -1,6 +1,21 @@
 {
- "name":"crank-training","main":"index.ts","compatibility_date":"2026-10-01","compatibility_flags":["nodejs_compat"],
- "d1_databases":[{"binding":"DB","database_name":"crank-training","database_id":"bfc24646-b159-4f13-9de1-dad82c6dcdce"}],
- "r2_buckets":[{"binding":"FILES","bucket_name":"crank-training-rides"}],
- "queues":{"producers":[{"binding":"SYNC","queue":"crank-sync"}],"consumers":[{"queue":"crank-sync","max_batch_size":1,"max_retries":5,"max_batch_timeout":2}]}
+  "name": "crank-dev",
+  "main": "worker.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "vars": {
+    "PUBLIC_ORIGIN": "https://crank.example",
+    "OIDC_ISSUER": "https://login.example",
+    "OIDC_CLIENT_ID": "configure-me",
+    "OPEN_REGISTRATION": "false"
+  },
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" }],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "crank-dev", "database_id": "00000000-0000-0000-0000-000000000000" }
+  ],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "crank-dev-rides" }],
+  "queues": {
+    "producers": [{ "binding": "SYNC", "queue": "crank-dev-sync" }],
+    "consumers": [{ "queue": "crank-dev-sync", "max_batch_size": 1, "max_retries": 5, "max_batch_timeout": 2 }]
+  }
 }

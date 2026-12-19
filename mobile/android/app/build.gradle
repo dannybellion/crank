@@ -80,10 +80,11 @@ android {
     namespace "com.crank"
     defaultConfig {
         applicationId "com.crank"
+        manifestPlaceholders += [appAuthRedirectScheme: 'com.crank.training']
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 8
-        versionName "1.1.6"
+        versionCode 9
+        versionName "1.2.0"
     }
     signingConfigs {
         release {
