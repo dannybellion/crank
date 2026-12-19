@@ -27,6 +27,12 @@ VALUES ('https://login.example', 'provider-subject', '6690cc32-2b82-4f68-b879-d9
 
 For an open service, setting `OPEN_REGISTRATION` to the string `true` lets any identity accepted by the provider create a new rider. Before doing so, set usage limits, rate limits on registration, login and uploads, backup and retention policies, a privacy notice and a way for riders to request an export or deletion. Keep private beta registration closed during migration.
 
+## Optional second address for MCP
+
+To add a connector address without breaking an installed app, keep `PUBLIC_ORIGIN`, the provider callback and the app deployment settings unchanged. Set `MCP_ORIGIN` to the exact additional HTTPS origin with no path or trailing slash. Route that hostname to the same Worker and preserve the original request URL. If adding a custom domain in Wrangler, explicitly set `workers_dev` to `true` when the installed app still uses the original workers.dev address.
+
+The second host serves only MCP and its discovery document. Sign-in still uses `PUBLIC_ORIGIN`. Before announcing a new address, check that `/.well-known/oauth-protected-resource/mcp` identifies the correct resource and that unauthenticated requests to `/mcp` return 401. Add the new URL as a separate connector named **Crank**. Verify that you can find an existing workout. Each address requires its own authorization. Existing grants keep working at their original address and can be revoked separately from Settings.
+
 ## Clerk setup
 
 Create an application dedicated to Crank. In that application's OAuth applications, register a confidential client for the Worker, require PKCE, request the openid scope and use the exact HTTPS callback from step 2. Use the issuer and client ID from this OAuth application. Keep the OAuth client secret in the Worker secret store. Keep the Clerk backend secret out of the phone app. Verify the issuer and its endpoints against the discovery document before deploying.

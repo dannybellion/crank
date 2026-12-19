@@ -79,6 +79,26 @@ function setup() {
     ).result;
   return { api, tool, e, db, files, queued };
 }
+test("MCP initialization advertises Crank as the connector title", async () => {
+  const { api } = setup();
+  const response = await api(
+    "mcp",
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" },
+      },
+    },
+    "agent"
+  );
+  const { serverInfo } = (await response.json()).result;
+  assert.equal(serverInfo.name, "crank");
+  assert.equal(serverInfo.title, "Crank");
+});
 test("starter durations, ramps and FTP scaling", () => {
   assert.deepEqual(
     initial.workouts.map((w) => stats(w, 200).seconds),

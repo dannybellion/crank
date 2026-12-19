@@ -28,7 +28,11 @@ async function activities(e: Account) {
   }));
 }
 async function tools(req: Request, e: Account) {
-  const server = new McpServer({ name: "crank", version: "1.0.0" });
+  const server = new McpServer({
+    name: "crank",
+    title: "Crank",
+    version: "1.0.0",
+  });
   function register(
     name: string,
     description: string,

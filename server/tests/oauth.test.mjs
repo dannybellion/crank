@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { generateKeyPairSync, createHash, sign } from "node:crypto";
 
 const origin = "https://crank.test",
+  custom = "https://training.test",
   issuer = "https://login.test",
   redirect = "com.crank.training:/oauth";
 const encode = (value) =>
@@ -50,6 +51,7 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
         APP: "old-phone",
         MCP: "old-client",
         PUBLIC_ORIGIN: origin,
+        MCP_ORIGIN: custom,
         OIDC_ISSUER: issuer,
         CLERK_NATIVE: "true",
         OIDC_CLIENT_ID: "test-client",
@@ -144,6 +146,23 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
     await check(await req("/.well-known/oauth-protected-resource/mcp"))
   ).json();
   assert.equal(meta.resource, origin + "/mcp");
+  assert.equal(meta.resource_name, "Crank");
+  const customMeta = await (
+    await check(
+      await mf.dispatchFetch(
+        custom + "/.well-known/oauth-protected-resource/mcp"
+      )
+    )
+  ).json();
+  assert.equal(customMeta.resource, custom + "/mcp");
+  assert.equal(customMeta.resource_name, "Crank");
+  assert.deepEqual(customMeta.authorization_servers, [origin]);
+  await check(await mf.dispatchFetch("https://unknown.test/mcp"), 404);
+  await check(
+    await mf.dispatchFetch(custom + "/state", auth("old-phone")),
+    404
+  );
+  await check(await mf.dispatchFetch(custom + "/mcp", auth("old-client")), 401);
   const phone = (await (await check(await req("/mobile-client"))).json())
     .clientId;
   const callback = "https://claude.ai/api/mcp/auth_callback";
@@ -172,6 +191,7 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
   async function login(
     mobile,
     {
+      mcpOrigin = origin,
       denied = false,
       uninvited = false,
       wrongAudience = false,
@@ -181,7 +201,8 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
   ) {
     const client_id = mobile ? phone : connector,
       redirect_uri = mobile ? redirect : callback;
-    const resource = origin + (mobile || wrongAudience ? "/app" : "/mcp");
+    const resource =
+      mobile || wrongAudience ? origin + "/app" : mcpOrigin + "/mcp";
     const code_verifier = crypto.randomUUID() + crypto.randomUUID();
     const start =
       "/authorize?" +
@@ -283,11 +304,11 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
   );
   await check(await req("/state", auth(mcp.access_token)), 401);
   await check(await req("/mcp", auth(app.access_token)), 401);
-  const call = () =>
-    req("/mcp", {
+  const call = (host = origin, token = mcp.access_token) =>
+    mf.dispatchFetch(host + "/mcp", {
       ...json({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       headers: {
-        ...auth(mcp.access_token).headers,
+        ...auth(token).headers,
         Accept: "application/json, text/event-stream",
         "Content-Type": "application/json",
       },
@@ -296,6 +317,14 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
     (await (await check(await call())).json()).result.tools.length,
     4
   );
+  const branded = await login(false, { mcpOrigin: custom });
+  const list = await (
+    await check(await call(custom, branded.access_token))
+  ).json();
+  assert.equal(list.result.tools.length, 4);
+  await check(await call(origin, branded.access_token), 401);
+  await check(await call(custom, mcp.access_token), 401);
+  await check(await call(custom, app.access_token), 401);
   const renewed = await (
     await check(
       await tokenReq({
@@ -307,7 +336,7 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
   ).json();
   const session = auth(renewed.access_token);
   const grants = await (await check(await req("/connections", session))).json();
-  assert.equal(grants.length, 1);
+  assert.equal(grants.length, 2);
   assert.equal(grants[0].host, "claude.ai");
   subject = "rider-b";
   await db
@@ -375,7 +404,25 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
       headers: { ...session.headers, "Content-Type": "application/json" },
     })
   );
+  // Both grants are independently revocable from the existing mobile app.
+  const remaining = await (
+    await check(await req("/connections", session))
+  ).json();
+  assert.equal(remaining.length, 1);
+  assert.notEqual(remaining[0].id, grants[0].id);
+  const statuses = [
+    (await call()).status,
+    (await call(custom, branded.access_token)).status,
+  ];
+  assert.deepEqual(statuses.sort(), [200, 401]);
+  await check(
+    await req("/connections", {
+      ...json({ id: remaining[0].id }),
+      headers: { ...session.headers, "Content-Type": "application/json" },
+    })
+  );
   await check(await call(), 401);
+  await check(await call(custom, branded.access_token), 401);
   await check(await req("/state", session));
   await check(
     await tokenReq({ token: renewed.refresh_token, client_id: phone })

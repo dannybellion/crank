@@ -12,6 +12,7 @@ import { json, legacy, queue, serve, type Env } from "./index.ts";
 
 type Bindings = Env & {
   PUBLIC_ORIGIN: string;
+  MCP_ORIGIN?: string;
   OAUTH_KV: KVNamespace;
   OIDC_ISSUER: string;
   OIDC_CLIENT_ID: string;
@@ -146,6 +147,14 @@ async function mobileClient(e: Bindings, api: OAuthHelpers) {
   await e.OAUTH_KV.put(phoneKey, info.clientId);
   return info.clientId;
 }
+// A custom MCP domain shares the existing sign-in service. Keep grants scoped
+// to their exact resource so installed clients can migrate independently.
+function mcpResources(e: Bindings) {
+  const urls = [e.PUBLIC_ORIGIN + "/mcp"];
+  if (e.MCP_ORIGIN && e.MCP_ORIGIN !== e.PUBLIC_ORIGIN)
+    urls.push(e.MCP_ORIGIN + "/mcp");
+  return urls;
+}
 async function allowed(e: Bindings, r: AuthRequest) {
   if (!r.codeChallenge || r.codeChallengeMethod !== "S256") return false;
   const mobile = r.resource === e.PUBLIC_ORIGIN + "/app";
@@ -155,7 +164,8 @@ async function allowed(e: Bindings, r: AuthRequest) {
       r.redirectUri === callback
     );
   return (
-    r.resource === e.PUBLIC_ORIGIN + "/mcp" &&
+    typeof r.resource === "string" &&
+    mcpResources(e).includes(r.resource) &&
     /^https?:/.test(r.redirectUri) &&
     !r.scope.includes("account")
   );
@@ -323,7 +333,10 @@ async function connections(
   do {
     const page = await api.listUserGrants(rider, { cursor });
     for (const g of page.items)
-      if (g.resource === e.PUBLIC_ORIGIN + "/mcp")
+      if (
+        typeof g.resource === "string" &&
+        mcpResources(e).includes(g.resource)
+      )
         all.push({ id: g.id, host: g.metadata.host, created: g.createdAt });
     cursor = page.cursor;
   } while (cursor);
@@ -408,14 +421,21 @@ async function route(req: Request, e: Bindings, ctx: ExecutionContext) {
   const url = new URL(req.url);
   const path = url.pathname;
   const origin = e.PUBLIC_ORIGIN;
-  if (!origin || origin !== url.origin || url.protocol !== "https:")
+  const mcpRoute =
+    path === "/mcp" || path.startsWith("/.well-known/oauth-protected-resource");
+  const primary = url.origin === origin;
+  if (
+    !origin ||
+    url.protocol !== "https:" ||
+    (!primary && (!mcpRoute || url.origin !== e.MCP_ORIGIN))
+  )
     return json({ error: "Check the server address." }, 404);
-  const app = origin + "/app",
-    mcp = origin + "/mcp";
+  const app = origin + "/app";
+  const resources = mcpResources(e);
   const auth = new OAuthAuthorizationServer<Bindings>({
     issuer: origin,
-    resources: [app, mcp],
-    defaultResource: mcp,
+    resources: [app, ...resources],
+    defaultResource: resources[0],
     scopesSupported: ["account", "training", "offline_access"],
     allowPrivateUseRedirectUris: true,
     clientIdMetadataDocumentEnabled: true,
@@ -432,18 +452,19 @@ async function route(req: Request, e: Bindings, ctx: ExecutionContext) {
       setup: await beginOwnerSetup(e),
     });
   }
-  const previous = legacy(req, e);
+  const previous = primary && legacy(req, e);
   if (previous) return previous;
   if (path === "/authorize") return authorize(req, e, api);
   if (path === "/callback") return complete(req, e, api);
   if (path === "/mobile-client" && req.method === "GET")
     return json({ clientId: await mobileClient(e, api) });
-  if (
-    path === "/mcp" ||
-    path.startsWith("/.well-known/oauth-protected-resource")
-  ) {
+  if (mcpRoute) {
     const resource = new OAuthResourceServer<Bindings, { rider: string }>({
-      resourceMetadata: { resource: mcp, authorization_servers: [origin] },
+      resourceMetadata: {
+        resource: url.origin + "/mcp",
+        resource_name: "Crank",
+        authorization_servers: [origin],
+      },
       requiredScopes: ["training"],
       validateToken: (env) => (aud, token) =>
         auth.validateToken(aud, token, env),
