@@ -206,3 +206,101 @@ it('shows a plain interval count, preserves real cues and sends the right ride a
   expect(texts()).toContain('Trainer disconnected');
   expect(texts()).not.toContain('Stay seated');
 });
+
+it('keeps the warm-up and reaches the cursor after 31:51 and 50:00, including a background gap', async () => {
+  const ride = {
+    active: true,
+    index: 2,
+    at: 360,
+    elapsed: 600,
+    ftp: 270,
+    percent: 93,
+    target: 176,
+    power: 177,
+    hr: 141,
+    rpm: 93,
+    name: 'zone 2 50',
+    steps: [
+      { seconds: 120, ftp: 50 },
+      { seconds: 120, ftp: 60 },
+      { seconds: 2700, ftp: 70 },
+      { seconds: 60, ftp: 40 },
+    ],
+  };
+  const values: number[] = Array.from({ length: 3000 }, (_, i) =>
+    i < 120 ? 135 : i < 240 ? 162 : i < 2940 ? 177 : 100,
+  );
+  values[1421] = 0;
+  NativeModules.Ride.call = jest.fn(async (op: string, data: string) => {
+    if (op !== 'state') return '{}';
+    const { traceFrom = Math.max(0, ride.elapsed - 600) } = JSON.parse(data);
+    return JSON.stringify({
+      ...ride,
+      trace: values.slice(traceFrom, ride.elapsed),
+    });
+  });
+  async function plot() {
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+    const line = app.root.findByProps({ strokeWidth: 2.2 });
+    return line.props.points
+      .split(' ')
+      .map((pair: string) => pair.split(',').map(Number));
+  }
+  const first = await plot();
+  expect(first[0][0]).toBe(0);
+  Object.assign(ride, { at: 1671, elapsed: 1911 });
+  const middle = await plot();
+  expect(middle[0]).toEqual(first[0]);
+  expect(middle[middle.length - 1][0]).toBeCloseTo(382.2);
+  Object.assign(ride, { index: 3, at: 60, elapsed: 3000 });
+  const end = await plot();
+  expect(end[0]).toEqual(first[0]);
+  expect(end[end.length - 1][0]).toBe(600);
+  expect(end.length).toBeLessThanOrEqual(1204);
+  expect(end.some(([x]: number[]) => Math.abs(x - 284.2) < 0.001)).toBe(true);
+});
+
+it('keeps earlier power aligned after skipping or restarting an interval', async () => {
+  const ride = {
+    active: true,
+    name: 'Short',
+    index: 1,
+    at: 10,
+    elapsed: 40,
+    ftp: 200,
+    percent: 100,
+    steps: [
+      { seconds: 120, ftp: 50 },
+      { seconds: 120, ftp: 70 },
+    ],
+    edits: [{ index: 0, seconds: 30, restart: false }],
+  };
+  NativeModules.Ride.call = jest.fn(async (op: string, data: string) => {
+    const { traceFrom = 0 } = JSON.parse(data);
+    return JSON.stringify(
+      op === 'state'
+        ? { ...ride, trace: Array(ride.elapsed - traceFrom).fill(122) }
+        : {},
+    );
+  });
+  async function checkLine(end: number) {
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+    const line = app.root.findByProps({ strokeWidth: 2.2 });
+    const points = line.props.points.split(' ');
+    expect(Number(points[0].split(',')[0])).toBe(0);
+    expect(Number(points[points.length - 1].split(',')[0])).toBeCloseTo(end);
+    expect(app.root.findByProps({ stroke: '#ecf3ff' }).props.x1).toBeCloseTo(
+      end,
+    );
+  }
+  // Skip at 30 s, then ride 10 s of the final 120 s. 40/150 of the graph.
+  await checkLine(160);
+  ride.edits.push({ index: 1, seconds: 10, restart: true });
+  Object.assign(ride, { elapsed: 48, at: 8 });
+  // Restart adds the ten seconds already ridden. 48/160 of the graph.
+  await checkLine(180);
+});

@@ -98,7 +98,7 @@ class RideModule(val ctx: ReactApplicationContext) : ReactContextBaseJavaModule(
                     }
                     "state" ->
                         result =
-                            service?.state()?.toString()
+                            service?.state(JSONObject(data).optInt("traceFrom"))?.toString()
                                 ?: if (meta.exists()) """{"done":true}""" else "{}"
                     "result" ->
                         if (meta.exists())
@@ -170,13 +170,14 @@ class RideService : Service() {
     var next = 0L
     var tone: ToneGenerator? = null
     val trace = mutableListOf<Int>()
+    val edits = JSONArray()
     val log by lazy { File(filesDir, "samples") }
 
     fun step() = steps.getJSONObject(index)
 
     fun duration() = step().getInt("seconds")
 
-    fun state() =
+    fun state(traceFrom: Int) =
         JSONObject()
             .put("active", true)
             .put("mini", config.optBoolean("mini"))
@@ -197,7 +198,8 @@ class RideService : Service() {
             .put("trainerReady", sim || bike?.ready == true)
             .put("paused", paused)
             .put("sim", sim)
-            .put("trace", JSONArray(trace))
+            .put("edits", edits)
+            .put("trace", JSONArray(trace.subList(traceFrom.coerceIn(0, trace.size), trace.size)))
 
     override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
         if (live != null) return START_NOT_STICKY
@@ -245,6 +247,9 @@ class RideService : Service() {
 
     fun action(op: String) {
         if (ending) return
+        if (op == "skip" || (op == "repeat" && at > 0)) {
+            edits.put(JSONObject().put("index", index).put("seconds", at).put("restart", op == "repeat"))
+        }
         when (op) {
             "pause" -> {
                 if (paused && !sim && bike?.ready != true) return
@@ -333,7 +338,6 @@ class RideService : Service() {
                         )
                     log.appendText("[${(now-origin+500)/1000},$power,$rpm,$hr,$watts,$lap]\n")
                     trace.add(power)
-                    if (trace.size > 600) trace.removeAt(0)
                     at++
                     elapsed++
                     next = if (next == 0L || now - next > 1200) now + 1000 else next + 1000

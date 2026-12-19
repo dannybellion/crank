@@ -66,7 +66,7 @@ final class Ride: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   var trainer:CBPeripheral?, strap:CBPeripheral?, control:CBCharacteristic?
   var timer: Timer?
   var active = false, paused = false, sim = false, ready = false, scanning = false
-  var meta = Object(), steps = [Object](), trace = [Int]()
+  var meta = Object(), steps = [Object](), trace = [Int](), edits = [Object]()
   var power=0, hr=0, rpm=0, watts=0, percent=100, index=0, at=0, lap=0, elapsed=0, previous = -1, sent=0, pending = -1
   var start=0.0, next=0.0, last=0.0, requested=0.0
   var notice=""
@@ -97,14 +97,16 @@ final class Ride: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
           try encode(meta).write(to:file,options:.atomic)
           try Data().write(to:samples)
           history=try FileHandle(forWritingTo:samples)
-          trace=[];start=0;next=0;percent=100;index=0;at=0;elapsed=0;lap=0;previous = -1;pending = -1
+          trace=[];edits=[];start=0;next=0;percent=100;index=0;at=0;elapsed=0;lap=0;previous = -1;pending = -1
           active=true;paused=false;ready=false;notice=sim ? "" : "Connecting to trainer…"
           UIApplication.shared.isIdleTimerDisabled=true
           if !sim && central.state == .poweredOn { connect() }
           timer=Timer.scheduledTimer(withTimeInterval:0.2,repeats:true){[weak self] _ in self?.tick()}
         case "state":
           if active {
-            value=["active":true,"steps":steps,"name":meta["name"]!,"ftp":meta["ftp"]!,"sim":sim,"power":power,"rpm":rpm,"hr":hr,"target":watts,"elapsed":elapsed,"at":at,"index":index,"percent":percent,"trace":trace,"paused":paused,"notice":notice] as Object
+            let query = try JSONSerialization.jsonObject(with: Data(data.utf8)) as? Object
+            let offset = max(0, query?["traceFrom"] as? Int ?? 0)
+            value=["active":true,"steps":steps,"name":meta["name"]!,"ftp":meta["ftp"]!,"sim":sim,"power":power,"rpm":rpm,"hr":hr,"target":watts,"elapsed":elapsed,"at":at,"index":index,"percent":percent,"edits":edits,"trace":Array(trace.dropFirst(offset)),"paused":paused,"notice":notice] as Object
           } else if FileManager.default.fileExists(atPath:file.path) {value=["done":true]}
         case "result":
           var r=try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as! Object
@@ -114,6 +116,9 @@ final class Ride: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
           if !active {try? FileManager.default.removeItem(at:file);try? FileManager.default.removeItem(at:samples)}
         default:
           if active {
+            if operation == "skip" || (operation == "repeat" && at > 0) {
+              edits.append(["index":index, "seconds":at, "restart":operation == "repeat"])
+            }
             switch operation {
             case "pause":paused.toggle();next=0;if !paused {notice=""}
             case "skip":index+=1;lap+=1;at=0
@@ -222,7 +227,7 @@ final class Ride: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     if duration-at<=3 || at==0 {AudioServicesPlaySystemSound(1104)}
     let row=[Int((now-start).rounded()),power,rpm,hr,watts,lap]
     history?.write(Data(("\(row)\n").utf8))
-    trace.append(power);if trace.count>600 {trace.removeFirst()}
+    trace.append(power)
     elapsed+=1;at+=1;next=now-next>1.2 ? now+1:next+1
   }
   func finish(){
