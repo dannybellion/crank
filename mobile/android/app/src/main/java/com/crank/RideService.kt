@@ -20,7 +20,7 @@ import java.io.File
 import org.json.*
 
 class RidePackage : ReactPackage {
-    override fun createNativeModules(c: ReactApplicationContext) = listOf(RideModule(c))
+    override fun createNativeModules(c: ReactApplicationContext) = listOf(RideModule(c), RiderAuth(c))
 
     override fun createViewManagers(c: ReactApplicationContext) = emptyList<ViewManager<*, *>>()
 }

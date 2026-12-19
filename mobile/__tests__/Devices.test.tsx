@@ -15,6 +15,10 @@ jest.mock('../deployment', () => ({
   deployment: { origin: 'https://crank.test', migrateLegacy: false },
 }));
 jest.mock('react-native-app-auth', () => ({}));
+jest.mock('../account', () => ({
+  ...jest.requireActual('../account'),
+  nativeAuth: { enabled: true, sendEmail: jest.fn(), verify: jest.fn() },
+}));
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
@@ -304,3 +308,125 @@ it('keeps earlier power aligned after skipping or restarting an interval', async
   // Restart adds the ten seconds already ridden. 48/160 of the graph.
   await checkLine(180);
 });
+
+async function reopen() {
+  await act(async () => app.unmount());
+  await act(async () => {
+    app = create(<App />);
+  });
+}
+it('resumes the remaining setup, keeps both sensor choices and never repeats it after completion', async () => {
+  await Store.setItem(prefix + 'tour', 'ftp');
+  await reopen();
+  expect(texts()).toContain('Set your FTP');
+  await press(button('Keep 200 W for now')!);
+  expect(texts()).toContain('Find your trainer');
+  await press(button('Find devices')!);
+  await act(async () => {
+    jest.advanceTimersByTime(1100);
+  });
+  await press(button('Select KICKR CORE')!);
+  await press(button('Continue')!);
+  await reopen();
+  expect(texts()).toContain('Add heart rate');
+  NativeModules.Ride.call = jest.fn(async (op: string) =>
+    JSON.stringify(
+      op === 'devices' ? [trainer, { id: 'hr', name: 'Strap' }] : {},
+    ),
+  );
+  await press(button('Find devices')!);
+  await act(async () => {
+    jest.advanceTimersByTime(1100);
+  });
+  expect(button('Select KICKR CORE')).toBeUndefined();
+  await press(button('Select Strap')!);
+  await press(button('Continue')!);
+  await press(button('Skip and open calendar')!);
+  await reopen();
+  expect(texts()).toContain('Calendar');
+  expect(JSON.parse((await Store.getItem(prefix + 'devices'))!)).toMatchObject({
+    trainer: 'bike',
+    strap: 'hr',
+  });
+});
+it('offers the real cached profile once on a paired phone and allows offline deferral', async () => {
+  const { Account } = require('../account');
+  const account = new Account({
+    rider: 'original',
+    clientId: '',
+    accessToken: 'old',
+  });
+  const restore = jest.spyOn(Account, 'restore').mockResolvedValue(account);
+  try {
+    await Store.setItem(
+      account.key('cache'),
+      JSON.stringify({
+        plan: { ...initial, ftp: 270 },
+        version: 5,
+        rides: [{ id: '1', started: Date.now(), seconds: 20 }],
+        connected: false,
+      }),
+    );
+    await reopen();
+    expect(texts()).toEqual(expect.arrayContaining([270, 1, 3]));
+    await press(button('Maybe later')!);
+    await reopen();
+    expect(texts()).toContain('Calendar');
+    expect(button('Maybe later')).toBeUndefined();
+    await press(
+      app.root
+        .findAllByProps({ accessibilityRole: 'tab' })
+        .filter(p => p.props.onPress)[2],
+    );
+    await press(button('Link account')!);
+    expect(button('Create account')).toBeDefined();
+  } finally {
+    restore.mockRestore();
+  }
+});
+
+it.each([
+  ['Get started', true],
+  ['Sign in', false],
+] as const)(
+  'opens the email flow directly from %s',
+  async (title, createAccount) => {
+    const { Account, nativeAuth } = require('../account');
+    const restore = jest.spyOn(Account, 'restore').mockResolvedValue(null);
+    const complete = jest
+      .spyOn(Account, 'fromClerk')
+      .mockResolvedValue(
+        new Account({
+          rider: 'tester',
+          clientId: 'existing',
+          expires: Date.now() + 100000,
+        }),
+      );
+    try {
+      await reopen();
+      await press(button(title)!);
+      await press(button('Continue with email')!);
+      const type = async (label: string, value: string) =>
+        act(async () => {
+          app.root
+            .findAllByProps({ accessibilityLabel: label })
+            .find(p => p.props.onChangeText)!
+            .props.onChangeText(value);
+        });
+      await type('Email address', 'rider@example.com');
+      await press(button('Send code')!);
+      expect(nativeAuth.sendEmail).toHaveBeenCalledWith(
+        'rider@example.com',
+        createAccount,
+      );
+      await type('Verification code', '234567');
+      await press(button('Verify and continue')!);
+      expect(nativeAuth.verify).toHaveBeenCalledWith('234567', createAccount);
+      expect(complete).toHaveBeenCalled();
+      expect(texts()).toContain('Calendar');
+    } finally {
+      restore.mockRestore();
+      complete.mockRestore();
+    }
+  },
+);

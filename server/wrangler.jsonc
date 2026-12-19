@@ -6,6 +6,7 @@
   "vars": {
     "PUBLIC_ORIGIN": "https://crank.example",
     "OIDC_ISSUER": "https://login.example",
+    "CLERK_NATIVE": "false",
     "OIDC_CLIENT_ID": "configure-me",
     "OPEN_REGISTRATION": "false"
   },

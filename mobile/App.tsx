@@ -1,8 +1,13 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, {
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  useCallback,
+} from 'react';
 import {
   View,
   StyleSheet,
-  Text,
   TextInput,
   ScrollView,
   Pressable,
@@ -23,7 +28,9 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 import Store from '@react-native-async-storage/async-storage';
-import { Account, SignInRequired, recordingKey } from './account';
+import { Welcome } from './Welcome';
+import { Setup, isStage, Stage } from './Setup';
+import { Account, nativeAuth, SignInRequired, recordingKey } from './account';
 import {
   PictureInPicture2,
   CalendarDays,
@@ -635,14 +642,24 @@ function Home({
   logout,
 }: {
   account: Account;
-  login: () => void;
+  login: (native: boolean) => Promise<void>;
   logout: () => void;
 }) {
-  const request = account.request.bind(account);
+  const request = useMemo(() => account.request.bind(account), [account]);
   const cacheKey = account.key('cache'),
     devicesKey = account.key('devices'),
     pendingPrefix = account.key('ride:');
   const [connections, setConnections] = useState<Connection[] | null>(null);
+  const [gate, gateTo] = useState<'link' | 'login' | Stage | 'done'>();
+  const tourKey = account.key('tour');
+  async function moveSetup(step: Stage | 'done') {
+    await Store.setItem(tourKey, step);
+    gateTo(step);
+  }
+  function showLogin() {
+    if (!account.legacy && !nativeAuth?.enabled) login(false).catch(notify);
+    else gateTo(account.legacy ? 'link' : 'login');
+  }
   const [loaded, setLoaded] = useState(false);
 
   const { width } = useWindowDimensions(),
@@ -692,10 +709,10 @@ function Home({
   }
   const saving = useRef(false),
     refreshing = useRef(false);
-  const options = (v: any) => {
+  const options = async (v: any) => {
     const o = { ...opts, ...v };
     setOpts(o);
-    Store.setItem(devicesKey, JSON.stringify(o));
+    await Store.setItem(devicesKey, JSON.stringify(o));
   };
   function apply(data: any) {
     setPlan(data.plan);
@@ -703,60 +720,66 @@ function Home({
     setRides(data.rides);
     setConnected(data.connected);
   }
-  async function refresh() {
-    if (refreshing.current) return;
-    refreshing.current = true;
-    setBusy(true);
-    try {
-      const pending = (await Store.getAllKeys()).filter(k =>
-        k.startsWith(pendingPrefix),
-      );
-      const local = await Promise.all(
-        pending.map(async id => JSON.parse((await Store.getItem(id))!)),
-      );
+  const refresh = useCallback(
+    async function refresh() {
+      if (refreshing.current) return;
+      refreshing.current = true;
+      setBusy(true);
+      try {
+        const pending = (await Store.getAllKeys()).filter(k =>
+          k.startsWith(pendingPrefix),
+        );
+        const local = await Promise.all(
+          pending.map(async id => JSON.parse((await Store.getItem(id))!)),
+        );
 
-      for (const item of local) {
-        await request('ride', item);
-        await Store.removeItem(pendingPrefix + item.id);
+        for (const item of local) {
+          await request('ride', item);
+          await Store.removeItem(pendingPrefix + item.id);
+        }
+        const state = await request('state');
+        apply(state);
+        await Store.setItem(cacheKey, JSON.stringify(state));
+        setStatus('Synced');
+        setLoaded(true);
+      } catch (error) {
+        setStatus(
+          error instanceof SignInRequired ? 'Sign in again' : 'Offline',
+        );
+      } finally {
+        const pending = (await Store.getAllKeys()).filter(k =>
+          k.startsWith(pendingPrefix),
+        );
+        const local = await Promise.all(
+          pending.map(async id => JSON.parse((await Store.getItem(id))!)),
+        );
+        setRides(prev => [
+          ...local.map(r => ({
+            ...r,
+            seconds: r.samples.length,
+            status: 'On device',
+          })),
+          ...prev.filter(
+            x => x.status !== 'On device' && !local.some(y => x.id === y.id),
+          ),
+        ]);
+        refreshing.current = false;
+        setBusy(false);
       }
-      const state = await request('state');
-      apply(state);
-      await Store.setItem(cacheKey, JSON.stringify(state));
-      setStatus('Synced');
-      setLoaded(true);
-    } catch (error) {
-      setStatus(error instanceof SignInRequired ? 'Sign in again' : 'Offline');
-    } finally {
-      const pending = (await Store.getAllKeys()).filter(k =>
-        k.startsWith(pendingPrefix),
-      );
-      const local = await Promise.all(
-        pending.map(async id => JSON.parse((await Store.getItem(id))!)),
-      );
-      setRides(prev => [
-        ...local.map(r => ({
-          ...r,
-          seconds: r.samples.length,
-          status: 'On device',
-        })),
-        ...prev.filter(
-          x => x.status !== 'On device' && !local.some(y => x.id === y.id),
-        ),
-      ]);
-      refreshing.current = false;
-      setBusy(false);
-    }
-  }
-  function home(t = tab) {
+    },
+    [cacheKey, pendingPrefix, request],
+  );
+  const home = useCallback((t: number) => {
     setTab(t);
     choose(undefined);
     pick(undefined);
     show(undefined);
     setPage('');
     setMove(false);
-  }
+  }, []);
   useEffect(() => {
     async function init() {
+      const step = await Store.getItem(tourKey);
       const cache = await Store.getItem(cacheKey);
       if (cache) {
         apply(JSON.parse(cache));
@@ -764,6 +787,13 @@ function Home({
       }
       const o = await Store.getItem(devicesKey);
       if (o) setOpts(JSON.parse(o));
+      gateTo(
+        account.legacy && step !== 'done'
+          ? 'link'
+          : isStage(step)
+          ? step
+          : 'done',
+      );
       await refresh();
     }
     checkOverlay();
@@ -819,7 +849,15 @@ function Home({
       clearInterval(sync);
       sub.remove();
     };
-  }, []);
+  }, [
+    cacheKey,
+    pendingPrefix,
+    devicesKey,
+    tourKey,
+    account.legacy,
+    refresh,
+    home,
+  ]);
   async function loadConnections() {
     try {
       setConnections(await request('connections'));
@@ -870,16 +908,32 @@ function Home({
       notify(e);
     }
   }
+  const scanTimer = useRef<ReturnType<typeof setInterval> | undefined>(
+    undefined,
+  );
+  useEffect(
+    () => () => {
+      if (scanTimer.current !== undefined) clearInterval(scanTimer.current);
+    },
+    [],
+  );
   async function discover() {
     try {
       await permissions();
       await call('scan');
+      if (scanTimer.current !== undefined) clearInterval(scanTimer.current);
+      setDevices([]);
       scan(true);
       let i = 0;
-      const timer = setInterval(async () => {
-        setDevices(await call('devices'));
-        if (++i === 12) {
-          clearInterval(timer);
+      scanTimer.current = setInterval(async () => {
+        try {
+          setDevices(await call('devices'));
+        } catch (e) {
+          notify(e);
+          i = 12;
+        }
+        if (++i >= 12) {
+          if (scanTimer.current !== undefined) clearInterval(scanTimer.current);
           scan(false);
         }
       }, 1000);
@@ -892,16 +946,33 @@ function Home({
       if (live) return false;
       if (move) setMove(false);
       else if (page === 'devices' && chosen) setPage('detail');
-      else if (page || summary) home();
+      else if (page || summary) home(tab);
       else if (tab !== 0) home(0);
       else return false;
       return true;
     });
     return () => sub.remove();
-  }, [page, summary, tab, live, chosen, move]);
+  }, [page, summary, tab, live, chosen, move, home]);
   if (live)
     return <Player r={live} allowed={overlayAllowed} setMini={setMini} />;
-  if (!loaded)
+  if (gate === 'login' || (loaded && gate === 'link'))
+    return (
+      <Welcome
+        stats={
+          gate === 'link'
+            ? {
+                ftp: plan.ftp,
+                workouts: plan.workouts.length,
+                rides: rides.filter(r => !r.sim).length,
+              }
+            : undefined
+        }
+        reauth={gate === 'login'}
+        finish={login}
+        later={() => moveSetup('done').catch(notify)}
+      />
+    );
+  if (!loaded || !gate)
     return (
       <View
         style={{ ...css.grow, padding: 26, justifyContent: 'center', gap: 18 }}
@@ -914,12 +985,38 @@ function Home({
           <>
             <Btn
               title={status === 'Sign in again' ? 'Sign in' : 'Try again'}
-              on={status === 'Sign in again' ? login : refresh}
+              on={status === 'Sign in again' ? showLogin : refresh}
             />
             {!account.legacy && <Btn title="Sign out" on={signOut} />}
           </>
         )}
       </View>
+    );
+  if (isStage(gate))
+    return (
+      <Setup
+        key={gate}
+        step={gate}
+        move={moveSetup}
+        ftp={plan.ftp}
+        save={async data => {
+          if ('ftp' in data) await request('ftp', { ftp: data.ftp, version });
+          else await request('intervals', data);
+          await refresh();
+        }}
+        scan={discover}
+        scanning={scanning}
+        devices={devices}
+        opts={opts}
+        connected={connected}
+        select={(role, d) =>
+          options({
+            [role]: d.id,
+            [role + 'Name']: d.name,
+            ...(role === 'trainer' ? { sim: false } : {}),
+          })
+        }
+      />
     );
   const f = plan.ftp;
   const open = (w: Workout, s?: Session) => {
@@ -1295,7 +1392,7 @@ function Home({
     </View>
   );
   const back = () =>
-    page === 'devices' && chosen ? setPage('detail') : home();
+    page === 'devices' && chosen ? setPage('detail') : home(tab);
   const header = page || summary;
   let body: React.ReactNode;
   if (summary) {
@@ -1638,10 +1735,14 @@ function Home({
             <>
               <T>
                 {account.legacy
-                  ? 'Link your existing rides and workouts to your new login. Sign up the first time, then use the same account for your training apps.'
+                  ? 'Link your rides and workouts to a Crank account so you can access them on other devices.'
                   : 'Sign in to keep syncing your workouts and rides.'}
               </T>
-              <Btn title="Sign in" on={login} primary />
+              <Btn
+                title={account.legacy ? 'Link account' : 'Sign in'}
+                on={showLogin}
+                primary
+              />
             </>
           ) : (
             <>
@@ -1817,7 +1918,7 @@ function Home({
 }
 function Rider() {
   const [account, setAccount] = useState<Account | null>();
-  const [busy, setBusy] = useState(false);
+
   const [message, setMessage] = useState('');
   const [generation, setGeneration] = useState(0);
   useEffect(() => {
@@ -1828,35 +1929,28 @@ function Rider() {
         setAccount(null);
       });
   }, []);
-  async function change(signOut = false) {
-    if (busy) return;
-    setBusy(true);
-    setMessage('');
+  async function ready() {
+    const native = await call('state');
+    if (native.active || (account && native.done))
+      throw Error('Finish saving the current ride first.');
+  }
+  async function login(native: boolean) {
+    await ready();
+    const prior = account || undefined;
+    const next = native
+      ? await Account.fromClerk(prior)
+      : await Account.signIn(prior);
+    setAccount(next);
+    setGeneration(n => n + 1);
+  }
+  async function logout() {
     try {
-      const native = await call('state');
-      if (native.active || (account && native.done))
-        throw Error('Finish saving the current ride first.');
-      if (signOut) {
-        await account?.signOut();
-        setAccount(null);
-      } else {
-        const next = await Account.signIn(account || undefined);
-        setAccount(next);
-      }
-      setGeneration(n => n + 1);
-    } catch (error: any) {
-      const detail =
-        error.message?.startsWith('This is a different rider') ||
-        error.message?.startsWith('Finish saving') ||
-        error.message?.startsWith('Set your Crank')
-          ? error.message
-          : signOut
-          ? 'Could not sign out. Please try again.'
-          : 'Sign-in did not finish. Check your connection and try again.';
-      if (account) Alert.alert('Crank', detail);
-      else setMessage(detail);
-    } finally {
-      setBusy(false);
+      await ready();
+      await account?.signOut();
+      setMessage('');
+      setAccount(null);
+    } catch (e) {
+      notify(e);
     }
   }
   if (account === undefined)
@@ -1869,54 +1963,9 @@ function Rider() {
     );
   if (account)
     return (
-      <Home
-        key={generation}
-        account={account}
-        login={() => change()}
-        logout={() => change(true)}
-      />
+      <Home key={generation} account={account} login={login} logout={logout} />
     );
-  return (
-    <ScrollView
-      contentContainerStyle={{
-        flexGrow: 1,
-        padding: 26,
-        justifyContent: 'space-between',
-        width: '100%',
-        maxWidth: 510,
-        alignSelf: 'center',
-        gap: 40,
-      }}
-    >
-      <Logo />
-      <View style={{ gap: 12 }}>
-        <Chart w={initial.workouts[1]} mini height={70} accent={blue} f={200} />
-        <T
-          display
-          size={50}
-          lines={2}
-          style={{ lineHeight: 52, marginTop: 12 }}
-        >
-          SIGN IN TO RIDE
-        </T>
-        <T size={16} c={muted}>
-          Sign in to bring your workouts, calendar and ride history to this
-          device. Once synced, you can ride offline.
-        </T>
-      </View>
-      <View style={{ gap: 14 }}>
-        {!!message && <T c={red}>{message}</T>}
-        <Btn
-          primary
-          title={busy ? 'Signing in…' : 'Sign in to Crank'}
-          on={() => change()}
-        />
-        <T c={muted} size={12} style={{ textAlign: 'center' }}>
-          Sign-in opens in your browser.
-        </T>
-      </View>
-    </ScrollView>
-  );
+  return <Welcome finish={login} notice={message} />;
 }
 export default function App() {
   return (

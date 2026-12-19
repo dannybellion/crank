@@ -1,3 +1,4 @@
+import { createRemoteJWKSet, jwtVerify } from "jose";
 import {
   OAuthAuthorizationServer,
   OAuthResourceServer,
@@ -15,6 +16,7 @@ type Bindings = Env & {
   OIDC_ISSUER: string;
   OIDC_CLIENT_ID: string;
   OIDC_CLIENT_SECRET: string;
+  CLERK_NATIVE?: string;
   OPEN_REGISTRATION?: string;
 };
 const callback = "com.crank.training:/oauth";
@@ -332,6 +334,76 @@ async function connections(
   await api.revokeGrant(id, rider);
   return json({ ok: true });
 }
+// Only enabled for a dedicated Clerk instance. Browser OAuth and MCP have
+// separate audiences and never accept a Clerk session as an access token.
+let keys: ReturnType<typeof createRemoteJWKSet> | undefined;
+let keysIssuer = "";
+async function nativeRequest(
+  req: Request,
+  e: Bindings,
+  api: OAuthHelpers,
+  path: string,
+  token: string
+) {
+  const denied = () => json({ error: "Sign in again to sync." }, 401);
+  if (e.CLERK_NATIVE !== "true" || !e.OIDC_ISSUER.startsWith("https://"))
+    return denied();
+  if (!keys || keysIssuer !== e.OIDC_ISSUER) {
+    keys = createRemoteJWKSet(new URL("/.well-known/jwks.json", e.OIDC_ISSUER));
+    keysIssuer = e.OIDC_ISSUER;
+  }
+  const verified = await jwtVerify(token, keys, {
+    issuer: e.OIDC_ISSUER,
+    algorithms: ["RS256"],
+    requiredClaims: ["sub", "sid", "exp", "iat", "nbf"],
+    clockTolerance: 5,
+  }).catch(() => null);
+  const claims = verified?.payload;
+  if (
+    !claims ||
+    typeof claims.sub !== "string" ||
+    !claims.sub ||
+    typeof claims.sid !== "string" ||
+    !claims.sid ||
+    (claims.sts !== undefined && claims.sts !== "active") ||
+    claims.azp ||
+    claims.aud
+  )
+    return denied();
+  const { sub } = claims;
+  const login = path === "/native-session" && req.method === "POST";
+  if (login) {
+    const { setup } = await req.json<{ setup?: string }>();
+    if (setup) {
+      const proof = await oidc.calculatePKCECodeChallenge(setup);
+      const [link] = await e.DB.batch([
+        e.DB.prepare(
+          "INSERT OR IGNORE INTO identities (issuer,subject,rider) SELECT ?,?,'original' FROM owner_setup WHERE ticket=? AND expires>unixepoch()"
+        ).bind(e.OIDC_ISSUER, sub, proof),
+        e.DB.prepare("DELETE FROM owner_setup WHERE ticket=?").bind(proof),
+      ]);
+      if (!link.meta.changes)
+        return json(
+          { error: "Could not link your rides. Please sign in again." },
+          409
+        );
+    }
+  }
+  const rider = await riderFor(e, e.OIDC_ISSUER, sub);
+  if (!rider)
+    return json(
+      {
+        error:
+          "This preview is invite only. Use the phone you paired with Crank first.",
+      },
+      403
+    );
+  if (login) return json({ rider });
+  // Keep a rotating SDK session from uploading another rider's offline queue.
+  if (req.headers.get("X-Crank-Rider") !== rider) return denied();
+  if (path === "/connections") return connections(req, e, api, rider);
+  return serve(req, e, rider);
+}
 async function route(req: Request, e: Bindings, ctx: ExecutionContext) {
   const url = new URL(req.url);
   const path = url.pathname;
@@ -390,6 +462,8 @@ async function route(req: Request, e: Bindings, ctx: ExecutionContext) {
   }
   if (path.startsWith("/oauth/") || path.startsWith("/.well-known/"))
     return auth.fetch(req, e, ctx);
+  const native = req.headers.get("Authorization")?.match(/^Clerk (.+)$/)?.[1];
+  if (native) return nativeRequest(req, e, api, path, native);
   const token = req.headers.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1];
   const user = token && (await auth.validateToken(app, token, e));
   if (

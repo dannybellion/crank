@@ -51,6 +51,7 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
         MCP: "old-client",
         PUBLIC_ORIGIN: origin,
         OIDC_ISSUER: issuer,
+        CLERK_NATIVE: "true",
         OIDC_CLIENT_ID: "test-client",
         OIDC_CLIENT_SECRET: "test-only",
       },
@@ -65,7 +66,7 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
             jwks_uri: issuer + "/keys",
             id_token_signing_alg_values_supported: ["RS256"],
           });
-        if (u.pathname === "/keys")
+        if (u.pathname === "/keys" || u.pathname === "/.well-known/jwks.json")
           return WorkerResponse.json({
             keys: [
               {
@@ -313,6 +314,45 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
     .prepare("INSERT INTO identities VALUES(?,?,?)")
     .bind(issuer, subject, "second")
     .run();
+  function native(overrides = {}, rider = "second") {
+    const now = Math.floor(Date.now() / 1000);
+    const body =
+      encode({ alg: "RS256", kid: "one" }) +
+      "." +
+      encode({
+        iss: issuer,
+        sub: subject,
+        sid: "sess_test",
+        iat: now,
+        nbf: now - 2,
+        exp: now + 60,
+        sts: "active",
+        ...overrides,
+      });
+    const jwt =
+      body +
+      "." +
+      sign("RSA-SHA256", Buffer.from(body), privateKey).toString("base64url");
+    return {
+      headers: { Authorization: "Clerk " + jwt, "X-Crank-Rider": rider },
+    };
+  }
+  for (const bad of [
+    { azp: "https://other.test" },
+    { sts: "pending" },
+    { iss: "other" },
+    { aud: "mcp" },
+    { exp: 1 },
+    { sid: null },
+  ])
+    await check(await req("/state", native(bad)), 401);
+  await check(await req("/state", native({}, "original")), 401);
+  await check(await req("/mcp", native()), 401);
+  await check(await req("/connections", native()));
+  assert.equal(
+    (await (await check(await req("/state", native()))).json()).rider,
+    "second"
+  );
   const second = await login(true);
   const otherSession = auth(second.access_token);
   assert.deepEqual(
@@ -341,4 +381,17 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
     await tokenReq({ token: renewed.refresh_token, client_id: phone })
   );
   await check(await req("/state", session), 401);
+  await db.prepare("DELETE FROM identities WHERE rider='original'").run();
+  const link = (setup, sub) =>
+    req("/native-session", { ...json({ setup }), ...native({ sub }) });
+  await check(await link(undefined, "guest"), 403);
+  const proof = (await (await check(await setupPhone("old-phone"))).json())
+    .setup;
+  await check(await link("wrong", "guest"), 409);
+  assert.equal(
+    (await (await check(await link(proof, "owner"))).json()).rider,
+    "original"
+  );
+  await check(await link(proof, "guest"), 409);
+  await check(await req("/state", native({ sub: "owner" }, "original")));
 });

@@ -4,6 +4,14 @@ import { authorize, refresh, revoke } from 'react-native-app-auth';
 import { Account, recordingKey, SignInRequired } from '../account';
 import { deployment } from '../deployment';
 
+jest.mock('react-native', () => ({
+  NativeModules: {
+    RiderAuth: {
+      token: jest.fn(),
+      end: jest.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 jest.mock('../deployment', () => ({
   deployment: { origin: 'https://crank.test', migrateLegacy: false },
 }));
@@ -169,4 +177,55 @@ test('upgrading a paired phone authenticates the link and keeps the existing rid
   expect(await Store.getItem(next.key('devices'))).toContain('KICKR');
   expect(await Store.getItem(next.key('cache'))).toContain('270');
   expect(Keychain.resetGenericPassword).toHaveBeenCalledWith();
+});
+
+test('native signup only schedules setup for a fresh rider and keeps the SDK token out of storage', async () => {
+  const { nativeAuth } = require('../account');
+  nativeAuth.token.mockResolvedValue('sdk-token');
+  const fetchMock = globalThis.fetch as jest.Mock;
+  fetchMock
+    .mockResolvedValueOnce(response({ rider: 'fresh' }))
+    .mockResolvedValueOnce(
+      response({ rider: 'fresh', version: 0, rides: [], connected: false }),
+    );
+  const next = await Account.fromClerk();
+  expect(await Store.getItem(next.key('tour'))).toBe('ftp');
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    'https://crank.test/state',
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        Authorization: 'Clerk sdk-token',
+        'X-Crank-Rider': 'fresh',
+      }),
+    }),
+  );
+  expect(
+    JSON.stringify((Keychain.setGenericPassword as jest.Mock).mock.calls),
+  ).not.toContain('sdk-token');
+  await Store.setItem(next.key('tour'), 'done');
+  await next.signOut();
+  expect(nativeAuth.end).toHaveBeenCalled();
+  fetchMock
+    .mockResolvedValueOnce(response({ rider: 'fresh' }))
+    .mockResolvedValueOnce(
+      response({ rider: 'fresh', version: 0, rides: [], connected: false }),
+    );
+  await Account.fromClerk();
+  expect(await Store.getItem(next.key('tour'))).toBe('done');
+});
+test('native linking uses the existing phone and leaves the original rider out of new setup', async () => {
+  const { nativeAuth } = require('../account');
+  nativeAuth.token.mockResolvedValue('sdk-token');
+  const old = new Account({ ...session, clientId: '', rider: 'original' });
+  const f = globalThis.fetch as jest.Mock;
+  f.mockResolvedValueOnce(response({ setup: 'proof' }))
+    .mockResolvedValueOnce(response({ rider: 'original' }))
+    .mockResolvedValueOnce(
+      response({ rider: 'original', version: 0, rides: [] }),
+    );
+  const next = await Account.fromClerk(old);
+  expect(f.mock.calls[0][1].headers.Authorization).toBe('Bearer access');
+  expect(f.mock.calls[1][1].body).toBe(JSON.stringify({ setup: 'proof' }));
+  expect(await Store.getItem(next.key('tour'))).toBeNull();
+  expect(next.legacy).toBe(false);
 });

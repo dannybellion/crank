@@ -5,8 +5,8 @@ Crank is an indoor cycling app with individual rider accounts. The phone control
 ## First ride on Android
 
 1. Install a build configured for your server. If you're hosting your own instance, follow the [server setup and migration guide](docs/rider-accounts.md).
-2. Tap **Sign in to Crank** and finish sign-in in your browser. Check that Crank shows **Synced**. Pull down to refresh.
-3. Enter your FTP in watts in Settings. New accounts start at 200 W.
+2. Choose **Get started** for a new account or **Sign in** to return. In a private deployment, ask the server owner for access. On a previously paired phone, install the update in place and choose **Create account** to link the existing profile. **Maybe later** keeps your current access. Resume from **Settings → Account → Link account**.
+3. New profiles start with an optional setup for FTP, trainer, heart rate and Intervals.icu. You can leave individual steps for later in Settings. Check your FTP before riding. The starting value is 200 W.
 4. Try a practice session by turning on **Simulated ride**. Simulations are labelled in the calendar and never sent to Intervals.icu.
 5. For a real ride, wake the KICKR CORE and chest strap, close other apps controlling the trainer, allow nearby devices, then use **Find devices**. Choose each sensor's role. Turn off simulation. Android supports FTMS and a Wahoo Cycling Power control path for the KICKR CORE.
 6. Enable **Floating player** and grant display over other apps. You can also use the window icon beside End during a ride. Drag the text area to move it. Some Android screens hide overlays. Return through the Crank notification.

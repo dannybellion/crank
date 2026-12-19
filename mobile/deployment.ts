@@ -3,4 +3,6 @@
 export const deployment = {
   origin: 'https://crank.example',
   migrateLegacy: false,
+  google: false,
+  apple: false,
 };

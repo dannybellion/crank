@@ -1,3 +1,4 @@
+import { NativeModules } from 'react-native';
 import * as Keychain from 'react-native-keychain';
 import {
   authorize,
@@ -8,6 +9,16 @@ import {
 import Store from '@react-native-async-storage/async-storage';
 import { deployment } from './deployment';
 
+export const nativeAuth = NativeModules.RiderAuth as
+  | {
+      enabled: boolean;
+      sendEmail(email: string, create: boolean): Promise<void>;
+      verify(code: string, create: boolean): Promise<void>;
+      social(provider: string): Promise<void>;
+      token(): Promise<string>;
+      end(): Promise<void>;
+    }
+  | undefined;
 const { origin } = deployment;
 const prefixFor = (rider: string) => 'crank:' + origin + ':' + rider + ':';
 export function recordingKey(ride: { id: string; owner?: string }) {
@@ -31,6 +42,7 @@ const settings = (clientId: string): AuthConfiguration => ({
   additionalParameters: { resource: origin + '/app' },
 });
 type Session = {
+  native?: boolean;
   rider: string;
   clientId: string;
   accessToken: string;
@@ -42,14 +54,25 @@ export class SignInRequired extends Error {
     super('Sign in again to sync your rides.');
   }
 }
-async function send(path: string, data?: unknown, token?: string) {
+async function send(
+  path: string,
+  data?: unknown,
+  token?: string,
+  nativeRider?: string,
+) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 30000);
   try {
     const r = await fetch(origin + '/' + path, {
       method: data === undefined ? 'GET' : 'POST',
       headers: {
-        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...(token
+          ? {
+              Authorization:
+                (nativeRider !== undefined ? 'Clerk ' : 'Bearer ') + token,
+            }
+          : {}),
+        ...(nativeRider ? { 'X-Crank-Rider': nativeRider } : {}),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(data),
@@ -75,7 +98,7 @@ export class Account {
     return this.session.rider;
   }
   get legacy() {
-    return !this.session.clientId;
+    return !this.session.native && !this.session.clientId;
   }
   get prefix() {
     return prefixFor(this.rider);
@@ -146,6 +169,20 @@ export class Account {
   }
   async request(path: string, data?: unknown) {
     if (this.closed) throw new SignInRequired();
+    if (this.session.native) {
+      let jwt: string;
+      try {
+        jwt = await nativeAuth!.token();
+      } catch (error: any) {
+        if (error.code === 'expired') throw new SignInRequired();
+        throw error;
+      }
+      if (this.closed) throw new SignInRequired();
+      const result = await send(path, data, jwt, this.rider);
+      if (this.closed || (path === 'state' && result.rider !== this.rider))
+        throw new SignInRequired();
+      return result;
+    }
     if (!this.legacy && !(this.session.expires > Date.now() + 60000)) {
       this.renewing ??= this.renew().finally(() => {
         this.renewing = undefined;
@@ -158,6 +195,27 @@ export class Account {
     if (path === 'state' && value.rider !== this.rider)
       throw new SignInRequired();
     return value;
+  }
+  static async fromClerk(current?: Account) {
+    const { setup } = current?.legacy
+      ? await current.request('mobile-client', {})
+      : {};
+    const jwt = await nativeAuth!.token();
+    const { rider } = await send('native-session', { setup }, jwt, '');
+    if (!rider || (current && rider !== current.rider))
+      throw Error(
+        'This is a different rider. Sign out before switching accounts.',
+      );
+    const next = new Account({
+      rider,
+      native: true,
+      clientId: '',
+      accessToken: '',
+      refreshToken: '',
+      expires: 0,
+    });
+    const state = await next.request('state');
+    return next.activate(state, current);
   }
   static async signIn(current?: Account) {
     if (origin === 'https://crank.example')
@@ -188,7 +246,22 @@ export class Account {
       refreshToken: login.refreshToken,
       expires: Date.parse(login.accessTokenExpirationDate),
     });
+    return next.activate(state, current);
+  }
+  private async activate(state: any, current?: Account) {
+    const next = this;
     await next.importOriginal();
+    const setupKey = next.key('tour');
+    if (
+      !current &&
+      next.rider !== 'original' &&
+      state.version === 0 &&
+      !state.rides?.length &&
+      !state.connected &&
+      !(await Store.getItem(setupKey))
+    ) {
+      await Store.setItem(setupKey, 'ftp');
+    }
     await Store.setItem(next.key('cache'), JSON.stringify(state));
     await current?.stop();
     try {
@@ -216,7 +289,8 @@ export class Account {
       throw err;
     }
     await Store.removeItem(this.key('cache')).catch(() => {});
-    if (!this.legacy)
+    if (s.native) await nativeAuth?.end().catch(() => {});
+    else if (!this.legacy)
       void revoke(settings(s.clientId), {
         tokenToRevoke: s.refreshToken,
         includeBasicAuth: false,

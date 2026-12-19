@@ -35,6 +35,8 @@ class MainApplication : Application(), ReactApplication {
 
     override fun onCreate() {
         super.onCreate()
+        val key = getString(R.string.clerk_publishable_key)
+        if (key.isNotBlank()) com.clerk.api.Clerk.initialize(this, key)
         loadReactNative(this)
     }
 }
