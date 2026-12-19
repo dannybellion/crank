@@ -344,23 +344,40 @@ function Player({
       {stat('Heart rate', r.hr || '—', 'bpm')}
     </View>
   );
-  const control = (op: string, Icon: any, hint: string) => (
+  const padding = small ? 14 : width > 980 ? 44 : 20;
+  const rowWidth = Math.min(
+    580,
+    (width - insets.left - insets.right - 2 * padding) *
+      (horizontal ? 0.65 : 1),
+  );
+  const stacked = rowWidth < 316;
+  const actionWidth = stacked
+    ? (rowWidth - 12) / 3
+    : (rowWidth - 48 - 18 - 10) / 5;
+  const actionHeight = small ? 48 : 56;
+  const cue = r.notice || (r.paused ? 'Ready when you are' : s.message);
+  const cadence = !r.notice && !r.paused && s.cadence;
+  const control = (op: string, Icon: any, hint: string, intensity = false) => (
     <Pressable
       accessibilityLabel={hint}
       accessibilityRole="button"
       onPress={act(op)}
       style={({ pressed }) => ({
-        opacity: pressed ? 0.5 : 1,
-        minWidth: 43,
-        height: small ? 40 : 46,
+        width:
+          intensity && stacked
+            ? (rowWidth - 48) / 2
+            : actionWidth + (op === 'extend' && !stacked ? 10 : 0),
+        height: actionHeight,
+        backgroundColor: pressed ? raised : intensity ? 'transparent' : panel,
+        borderRadius: 13,
         alignItems: 'center',
         justifyContent: 'center',
       })}
     >
       {Icon ? (
-        <Icon strokeWidth={1.8} color={text} size={19} />
+        <Icon strokeWidth={2} color={white} size={24} />
       ) : (
-        <T b c={text}>
+        <T b c={white} size={15} lines={1} fixed>
           +1 min
         </T>
       )}
@@ -370,7 +387,7 @@ function Player({
     <ScrollView
       bounces={false}
       contentContainerStyle={{
-        paddingHorizontal: small ? 14 : width > 980 ? 44 : 20,
+        paddingHorizontal: padding,
         paddingVertical: small ? 4 : available < 735 ? 10 : 16,
         gap: small ? 5 : available < 735 ? 9 : 14,
         flexGrow: 1,
@@ -510,39 +527,30 @@ function Player({
         {horizontal && aux}
       </View>
       {!horizontal && aux}
-      <View style={{ gap: small ? 1 : 4, minHeight: small ? 39 : 67 }}>
+      <View style={{ gap: small ? 1 : 5 }}>
         <View style={css.space}>
           {label(
             waiting
               ? 'Connecting'
               : r.paused
               ? 'Paused'
-              : 'Interval  ' + pad(r.index + 1) + ' / ' + pad(r.steps.length),
+              : 'Interval  ' + (r.index + 1) + ' / ' + r.steps.length,
             blue,
           )}
           <T size={12} c={muted}>
             {clock(r.elapsed)} elapsed
           </T>
         </View>
-        <View
-          style={{
-            flexDirection: small ? 'row' : 'column',
-            gap: small ? 14 : 3,
-            alignItems: small ? 'center' : 'stretch',
-          }}
-        >
-          <T b size={small ? 14 : 17} lines={2} style={{ flexShrink: 1 }}>
-            {r.notice ||
-              (r.paused
-                ? 'Ready when you are'
-                : s.message || 'Hold a smooth cadence')}
+        {!!cue && (
+          <T b size={small ? 14 : 17} lines={2}>
+            {cue}
           </T>
-          {!r.notice && s.cadence && !r.paused && (
-            <T size={small ? 12 : 14} c={muted}>
-              Aim for {s.cadence.join('–')} rpm
-            </T>
-          )}
-        </View>
+        )}
+        {!!cadence && (
+          <T size={small ? 12 : 14} c={muted}>
+            Aim for {cadence.join('–')} rpm
+          </T>
+        )}
       </View>
       <View style={{ gap: 7 }}>
         <Chart
@@ -589,26 +597,30 @@ function Player({
         <View
           style={{
             ...css.space,
-            width: horizontal ? '62%' : '100%',
-            paddingRight: 3,
-            maxWidth: 580,
+            width: rowWidth,
+            flexWrap: 'wrap',
+            rowGap: 6,
           }}
         >
           <View
             style={{
               ...css.row,
-              gap: 2,
+              gap: 0,
               borderRadius: 13,
               backgroundColor: panel,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: edge,
             }}
           >
-            {control('minus', Minus, 'Lower intensity')}
-            <T b lines={1} style={{ minWidth: 43, textAlign: 'center' }}>
+            {control('minus', Minus, 'Lower intensity', true)}
+            <T
+              b
+              size={16}
+              fixed
+              lines={1}
+              style={{ width: 48, textAlign: 'center' }}
+            >
               {r.percent}%
             </T>
-            {control('plus', Plus, 'Raise intensity')}
+            {control('plus', Plus, 'Raise intensity', true)}
           </View>
           {control('repeat', RotateCcw, 'Restart interval')}
           {control('extend', null, 'Add one minute')}
@@ -627,7 +639,7 @@ function Player({
           on={waiting ? showTrainer : act('pause')}
           style={{
             width: horizontal ? '30%' : '100%',
-            height: small ? 42 : 54,
+            height: actionHeight,
             maxWidth: horizontal ? 330 : 580,
           }}
         />
@@ -1455,7 +1467,7 @@ function Home() {
           </>
         )}
         <View style={{ marginTop: 8, gap: 13 }}>
-          {label('Intervals  /  ' + pad(chosen.steps.length))}
+          {label('Intervals  /  ' + chosen.steps.length)}
           {chosen.steps.map((s, i) => {
             const a = target(s, f, 0),
               b = target(s, f, s.seconds);
@@ -1473,7 +1485,7 @@ function Home() {
                 ]}
               >
                 <T c={muted} size={12}>
-                  {pad(i + 1)}
+                  {i + 1}
                 </T>
                 <View
                   style={{
