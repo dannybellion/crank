@@ -31,6 +31,13 @@ async function tools(req: Request, e: Account) {
   const server = new McpServer({
     name: "crank",
     title: "Crank",
+    icons: [
+      {
+        src: new URL("/favicon.png", req.url).href,
+        mimeType: "image/png",
+        sizes: ["192x192"],
+      },
+    ],
     version: "1.0.0",
   });
   function register(

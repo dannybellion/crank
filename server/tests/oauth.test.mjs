@@ -35,6 +35,7 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
     write: false,
     external: ["node:*", "cloudflare:*"],
     platform: "neutral",
+    loader: { ".bin": "binary" },
     conditions: ["worker", "workerd", "browser"],
     mainFields: ["module", "main"],
     format: "esm",
@@ -133,6 +134,28 @@ test("OIDC, app sign-in, OAuth consent, resource separation, refresh and revocat
       );
     return r;
   };
+  const launcher = readFileSync(
+    "../mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
+  );
+  for (const host of [origin, custom]) {
+    const png = await check(await mf.dispatchFetch(host + "/favicon.png"));
+    assert.equal(png.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await png.arrayBuffer()), launcher);
+    const ico = await check(await mf.dispatchFetch(host + "/favicon.ico"));
+    assert.equal(ico.headers.get("content-type"), "image/x-icon");
+    const bytes = Buffer.from(await ico.arrayBuffer());
+    assert.equal(bytes.readUInt16LE(2), 1);
+    assert.ok(bytes.includes(launcher));
+    const head = await check(
+      await mf.dispatchFetch(host + "/favicon.png", { method: "HEAD" })
+    );
+    assert.equal(await head.text(), "");
+    await check(
+      await mf.dispatchFetch(host + "/favicon.png", { method: "POST" }),
+      405
+    );
+  }
+  await check(await mf.dispatchFetch("https://other.test/favicon.png"), 404);
   const discovery = await (
     await check(await req("/.well-known/oauth-authorization-server"))
   ).json();

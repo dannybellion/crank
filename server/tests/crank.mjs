@@ -98,6 +98,13 @@ test("MCP initialization advertises Crank as the connector title", async () => {
   const { serverInfo } = (await response.json()).result;
   assert.equal(serverInfo.name, "crank");
   assert.equal(serverInfo.title, "Crank");
+  assert.deepEqual(serverInfo.icons, [
+    {
+      src: "https://test/favicon.png",
+      mimeType: "image/png",
+      sizes: ["192x192"],
+    },
+  ]);
 });
 test("starter durations, ramps and FTP scaling", () => {
   assert.deepEqual(

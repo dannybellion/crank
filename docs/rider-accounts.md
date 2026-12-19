@@ -31,17 +31,19 @@ For an open service, setting `OPEN_REGISTRATION` to the string `true` lets any i
 
 To add a connector address without breaking an installed app, keep `PUBLIC_ORIGIN`, the provider callback and the app deployment settings unchanged. Set `MCP_ORIGIN` to the exact additional HTTPS origin with no path or trailing slash. Route that hostname to the same Worker and preserve the original request URL. If adding a custom domain in Wrangler, explicitly set `workers_dev` to `true` when the installed app still uses the original workers.dev address.
 
-The second host serves only MCP and its discovery document. Sign-in still uses `PUBLIC_ORIGIN`. Before announcing a new address, check that `/.well-known/oauth-protected-resource/mcp` identifies the correct resource and that unauthenticated requests to `/mcp` return 401. Add the new URL as a separate connector named **Crank**. Verify that you can find an existing workout. Each address requires its own authorization. Existing grants keep working at their original address and can be revoked separately from Settings.
+The second host exposes MCP, its discovery document and public app icons. Sign-in still uses `PUBLIC_ORIGIN`. Before announcing a new address, check that `/.well-known/oauth-protected-resource/mcp` identifies the correct resource and that unauthenticated requests to `/mcp` return 401. Add the new URL as a separate connector named **Crank**. Verify that you can find an existing workout. Each address requires its own authorization. Existing grants keep working at their original address and can be revoked separately from Settings.
 
 ### Using a Pages address
 
-A Cloudflare Pages project can provide a separate `https://YOUR-PROJECT.pages.dev/mcp` address in the same account. The Pages function forwards only the MCP endpoint and its discovery document to the existing Worker through a service binding. It needs no secrets or storage bindings.
+A Cloudflare Pages project can provide a separate `https://YOUR-PROJECT.pages.dev/mcp` address in the same account. The Pages function serves a public icon discovery page at the root. It forwards MCP, discovery and icon requests to the existing Worker through a service binding. It needs no secrets or storage bindings.
 
 1. Create a direct upload Pages project in the same account as the Worker. Check the exact production hostname Cloudflare assigned.
 2. In `server/pages`, copy `wrangler.example.jsonc` to `wrangler.jsonc`. Set `name` to the Pages project name and `services[0].service` to the deployed Crank Worker name. Leave the binding name as `CRANK`.
 3. From `server/pages`, run `npx wrangler pages deploy --branch main` using the production branch of the Pages project. Only the `public` directory is uploaded.
 4. In `server/wrangler.local.jsonc`, set `vars.MCP_ORIGIN` to the production Pages origin. Deploy the backend from `server` using the command in step 3 of New installation. The Worker rejects requests from preview addresses.
 5. Run the discovery and sign-in checks above. The consent page opens on the original Worker address. Existing connectors keep their original URLs and may retain a saved display name.
+
+After changing the Android launcher artwork, run `node icons/package.mjs` from `server` to rebuild the connector icon files. Commit both `.bin` files and redeploy the Worker.
 
 ## Clerk setup
 

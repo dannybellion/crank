@@ -1,3 +1,5 @@
+import iconPng from "./icons/favicon.png.bin";
+import iconIco from "./icons/favicon.ico.bin";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import {
   OAuthAuthorizationServer,
@@ -45,6 +47,7 @@ function page(
   );
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+ <link rel="icon" type="image/png" href="/favicon.png">
  <title>${title} · Crank</title><style>
  *{box-sizing:border-box}body{margin:0;background:#15181d;color:#f1f3f6;font:16px/1.55 system-ui,sans-serif}
  main{max-width:480px;margin:auto;padding:clamp(36px,12vh,128px) 26px 48px}
@@ -423,13 +426,35 @@ async function route(req: Request, e: Bindings, ctx: ExecutionContext) {
   const origin = e.PUBLIC_ORIGIN;
   const mcpRoute =
     path === "/mcp" || path.startsWith("/.well-known/oauth-protected-resource");
+  const icon =
+    path === "/favicon.ico" ||
+    path === "/favicon.png" ||
+    path === "/apple-touch-icon.png";
   const primary = url.origin === origin;
   if (
     !origin ||
     url.protocol !== "https:" ||
-    (!primary && (!mcpRoute || url.origin !== e.MCP_ORIGIN))
+    (!primary && ((!mcpRoute && !icon) || url.origin !== e.MCP_ORIGIN))
   )
     return json({ error: "Check the server address." }, 404);
+  if (icon) {
+    if (req.method !== "GET" && req.method !== "HEAD")
+      return new Response(null, {
+        status: 405,
+        headers: { Allow: "GET, HEAD" },
+      });
+    const ico = path === "/favicon.ico";
+    return new Response(
+      req.method === "HEAD" ? null : ico ? iconIco : iconPng,
+      {
+        headers: {
+          "Content-Type": ico ? "image/x-icon" : "image/png",
+          "Cache-Control": "public, max-age=86400",
+          "X-Content-Type-Options": "nosniff",
+        },
+      }
+    );
+  }
   const app = origin + "/app";
   const resources = mcpResources(e);
   const auth = new OAuthAuthorizationServer<Bindings>({
