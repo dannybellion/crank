@@ -8,7 +8,34 @@ import Svg, {
   Polyline,
 } from 'react-native-svg';
 import { blue, lime, edge } from './Palette';
-import { Workout, target } from './training';
+import { Workout, Step, target } from './training';
+
+type IntervalEdit = { index: number; seconds: number; restart: boolean };
+
+// Keep the time already ridden when the rider changes the workout timeline.
+// Only the chart uses these partial intervals. The trainer follows the original steps.
+function playedSteps(steps: Step[], edits: IntervalEdit[]) {
+  if (!edits.length) return steps;
+  const played: Step[] = [];
+  let next = 0;
+  for (const { index, seconds, restart } of edits) {
+    while (next < index) played.push(steps[next++]);
+    const step = steps[index];
+    if (seconds > 0) {
+      const part = { ...step, seconds };
+      if (step.ramp) {
+        const [a, b] = step.ramp;
+        part.ramp = [
+          a,
+          a + ((b - a) * (seconds - 1)) / Math.max(1, step.seconds - 1),
+        ];
+      }
+      played.push(part);
+    }
+    next = restart ? index : index + 1;
+  }
+  return played.concat(steps.slice(next));
+}
 
 type Props = {
   w: Workout;
@@ -16,6 +43,7 @@ type Props = {
   height?: number;
   progress?: number;
   trace?: number[];
+  edits?: IntervalEdit[];
   samples?: number[][];
   accent?: string;
   mini?: boolean;
@@ -26,36 +54,49 @@ export default function Chart({
   height = 94,
   progress,
   trace = [],
+  edits = [],
   samples,
   accent = blue,
   mini = false,
 }: Props) {
-  const dur = samples?.length || w.steps.reduce((a, s) => a + s.seconds, 0);
+  const steps = playedSteps(w.steps, edits);
+  const dur = samples?.length || steps.reduce((a, s) => a + s.seconds, 0);
   const max = Math.max(
     f * 1.25,
-    ...w.steps.map(s => Math.max(target(s, f, 0), target(s, f, s.seconds))),
+    ...steps.map(s => Math.max(target(s, f, 0), target(s, f, s.seconds))),
     samples?.reduce((m, s) => Math.max(m, s[1], s[4]), 0) ?? 0,
-    ...trace,
+    trace.reduce((peak, power) => Math.max(peak, power), 0),
   );
   const x = (s: number) => (s / dur) * 600,
     y = (v: number) => height - 1 - ((height - 5) * v) / max;
   const powers = samples?.map(s => s[1]) || trace;
-  const points = (arr: number[], start = 0) => {
-    const stride = Math.max(1, Math.floor(arr.length / 1200));
-    return (
-      arr
-        .map((p, i) =>
-          i % stride === 0 || i === arr.length - 1
-            ? x(start + i) + ',' + y(p)
-            : '',
-        )
-        .filter(Boolean)
-        .join(' ') +
-      ' ' +
-      x(start + arr.length) +
-      ',' +
-      y(arr[arr.length - 1])
-    );
+  const points = (arr: number[]) => {
+    // Keep both extremes in each chart column, in the order they happened.
+    // A fixed stride can miss a one-second power drop entirely.
+    if (!arr.length) return '';
+    const stride = Math.max(1, Math.ceil(dur / 600));
+    const vertices: string[] = [];
+    let previous = -1;
+    function add(i: number) {
+      if (i === previous) return;
+      vertices.push(x(i) + ',' + y(arr[i]));
+      previous = i;
+    }
+    add(0);
+    for (let i = 0; i < arr.length; i += stride) {
+      let low = i,
+        high = i;
+      const until = Math.min(arr.length, i + stride);
+      for (let j = i + 1; j < until; j++) {
+        if (arr[j] < arr[low]) low = j;
+        if (arr[j] > arr[high]) high = j;
+      }
+      add(Math.min(low, high));
+      add(Math.max(low, high));
+    }
+    add(arr.length - 1);
+    vertices.push(x(arr.length) + ',' + y(arr[arr.length - 1]));
+    return vertices.join(' ');
   };
   let t = 0;
   return (
@@ -106,7 +147,7 @@ export default function Chart({
           />
         </>
       ) : (
-        w.steps.map((s, i) => {
+        steps.map((s, i) => {
           const start = t;
           const a = x(t),
             b = x((t += s.seconds)),
@@ -136,7 +177,7 @@ export default function Chart({
       )}
       {powers.length > 1 && (
         <Polyline
-          points={points(powers, Math.max(0, (progress || 0) - powers.length))}
+          points={points(powers)}
           stroke={lime}
           strokeWidth={2.2}
           strokeLinejoin="round"

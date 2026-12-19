@@ -566,7 +566,8 @@ function Player({
                     : Math.max(76, Math.min(available * 0.18, available - 595)),
                 )
           }
-          progress={progress}
+          progress={r.elapsed}
+          edits={r.edits}
           trace={r.trace}
         />
         <View style={css.space}>
@@ -781,11 +782,17 @@ function Home() {
     const sync = setInterval(() => {
       if (AppState.currentState === 'active') refresh();
     }, 60000);
+    let trace: number[] = [];
+    let polling = false;
     const poll = setInterval(async () => {
-      if (saving.current) return;
+      if (saving.current || polling) return;
+      polling = true;
       try {
-        const r = await call('state');
-        if (r.active) setLive(r);
+        const r = await call('state', { traceFrom: trace.length });
+        if (r.active) {
+          if (r.trace?.length) trace = trace.concat(r.trace);
+          setLive({ ...r, trace });
+        } else trace = [];
         if (r.done && !saving.current) {
           saving.current = true;
           const ride = await call('result');
@@ -805,6 +812,8 @@ function Home() {
           notify(e);
           clearInterval(poll);
         }
+      } finally {
+        polling = false;
       }
     }, 500);
     return () => {
