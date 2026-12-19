@@ -5,9 +5,9 @@ import {
   TextInput,
   ScrollView,
   Pressable,
-  StyleSheet,
   Alert,
   NativeModules,
+  BackHandler,
   Platform,
   PermissionsAndroid,
   AppState,
@@ -33,68 +33,36 @@ import {
   RotateCcw,
   Plus,
   Minus,
-  Zap,
-  ArrowUpRight,
   CalendarPlus,
 } from 'lucide-react-native';
 import Chart from './Chart';
 import { initial, stats, target, Workout, Plan, Session } from './training';
-const bg = '#0b0d12',
-  panel = '#15181f',
-  muted = '#969fae',
-  blue = '#74a8ff',
-  edge = '#262b34',
-  green = '#62deac',
-  white = '#f5f7fd';
-const css = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  card: {
-    padding: 16,
-    backgroundColor: panel,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: edge,
-    gap: 13,
-  },
-  input: {
-    color: white,
-    backgroundColor: bg,
-    padding: 14,
-    borderRadius: 10,
-    fontSize: 16,
-  },
-  line: { height: 1, backgroundColor: edge },
-  grow: { flex: 1 },
-  space: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-});
-function T({ children, size = 14, c = white, b = false, style, lines }: any) {
-  return (
-    <Text
-      numberOfLines={lines}
-      style={[
-        {
-          fontSize: size,
-          color: c,
-          fontWeight: b ? '700' : '500',
-          letterSpacing: size >= 24 ? -0.8 : 0,
-          fontVariant: ['tabular-nums'],
-        },
-        style,
-      ]}
-    >
-      {children}
-    </Text>
-  );
-}
-const label = (s: string) => (
-  <T size={11} b c={muted} style={{ letterSpacing: 1.15 }}>
-    {s.toUpperCase()}
-  </T>
-);
+import {
+  bg,
+  panel,
+  muted,
+  blue,
+  edge,
+  green,
+  white,
+  lime,
+  primary as cobalt,
+  css,
+  T,
+  label,
+  Poster,
+  Logo,
+  mark,
+  identity,
+  duration,
+} from './Edition';
+import Svg, { Path } from 'react-native-svg';
+import {
+  ChevronDown,
+  ChevronUp,
+  CloudCheck,
+  Smartphone,
+} from 'lucide-react-native';
 function Btn({
   on,
   title,
@@ -114,10 +82,10 @@ function Btn({
         css.row,
         {
           paddingHorizontal: small ? 10 : 15,
-          height: small ? 36 : 48,
-          backgroundColor: primary ? '#2965f5' : '#222731',
+          height: small ? 35 : primary ? 55 : 48,
+          backgroundColor: primary ? cobalt : '#1c2028',
           justifyContent: 'center',
-          borderRadius: 11,
+          borderRadius: primary ? 40 : small ? 18 : 12,
           opacity: pressed ? 0.6 : 1,
         },
         style,
@@ -151,7 +119,10 @@ const pretty = (s: string) =>
     month: 'short',
   });
 const clock = (n: number) => pad(Math.floor(n / 60)) + ':' + pad(n % 60);
-const mins = (n: number) => Math.round(n / 60) + ' min';
+const mins = (seconds: number) => {
+  const m = Math.round(seconds / 60);
+  return m < 60 ? m + ' min' : Math.floor(m / 60) + 'h ' + pad(m % 60) + 'm';
+};
 const call = async (op: string, data: any = {}) =>
   JSON.parse(await NativeModules.Ride.call(op, JSON.stringify(data)));
 const android = Platform.OS === 'android';
@@ -190,8 +161,9 @@ async function request(path: string, data?: unknown, token?: string) {
   return value;
 }
 function Player({ r }: { r: any }) {
-  const { width, height } = useWindowDimensions(),
-    compact = height < 510;
+  const { width, height } = useWindowDimensions();
+  const horizontal = width > height,
+    small = height < 500;
   const s = r.steps[r.index],
     n = r.steps[r.index + 1];
   const before = r.steps
@@ -199,71 +171,241 @@ function Player({ r }: { r: any }) {
     .reduce((a: number, i: any) => a + i.seconds, 0);
   const total = r.steps.reduce((a: number, i: any) => a + i.seconds, 0);
   const progress = before + r.at;
-  const metric = (name: string, value: any, color = white) => (
-    <View style={{ alignItems: 'center', flex: 1, gap: 4 }}>
-      {label(name)}
-      <T size={Math.min(width / 10, compact ? 36 : 60)} b c={color}>
-        {value}
-      </T>
-    </View>
-  );
   const act = (op: string) => () => call(op).catch(notify);
   const confirm = () =>
     Alert.alert('Finish ride?', 'Save the recording up to this point.', [
       { text: 'Keep riding' },
       { text: 'Finish', onPress: act('finish') },
     ]);
+  const big = horizontal
+    ? Math.min(width * 0.127, height * 0.17, 160)
+    : Math.min((width - 55) * 0.286, height * 0.123);
+  function stat(
+    name: string,
+    val: string | number,
+    unit: string,
+    tint = white,
+    size = small
+      ? 32
+      : horizontal
+      ? Math.min(54, width * 0.052)
+      : Math.min(45, (width - 100) * 0.14),
+  ) {
+    return (
+      <View style={{ gap: small ? 0 : 3, flex: 1 }}>
+        {label(name)}
+        <View style={{ ...css.row, gap: 4, alignItems: 'baseline' }}>
+          <T
+            display
+            lines={1}
+            c={tint}
+            size={unit && Number(val) >= 1000 ? size * 0.74 : size}
+            style={{ flexShrink: 1, lineHeight: size * 1.08, paddingRight: 1 }}
+            fixed
+          >
+            {val}
+          </T>
+          {!!unit && (
+            <T c={muted} size={width < 380 ? 11 : 13} b>
+              {unit}
+            </T>
+          )}
+        </View>
+      </View>
+    );
+  }
+  const time = stat(
+    'Interval left',
+    clock(Math.max(0, s.seconds - r.at)),
+    '',
+    white,
+    Math.min(big * 0.74, (width - 54) * 0.21) *
+      (s.seconds - r.at >= 6000 ? 0.8 : 1),
+  );
+  const delta = Math.max(
+    0,
+    Math.min(1, 0.5 + (r.power - r.target) / Math.max(60, r.target * 0.4)),
+  );
+  const aux = (
+    <View
+      style={[
+        css.row,
+        {
+          flex: horizontal ? 1.12 : undefined,
+          backgroundColor: horizontal ? undefined : panel,
+          borderRadius: 14,
+          padding: horizontal ? 0 : 16,
+          gap: horizontal ? 20 : 12,
+        },
+      ]}
+    >
+      {stat('Target', r.target || '—', 'W', blue)}
+      {stat('Cadence', r.rpm || '—', 'rpm')}
+      {stat('Heart rate', r.hr || '—', 'bpm', '#ff988d')}
+    </View>
+  );
+  const control = (op: string, Icon: any, hint: string) => (
+    <Pressable
+      accessibilityLabel={hint}
+      accessibilityRole="button"
+      onPress={act(op)}
+      style={({ pressed }) => ({
+        opacity: pressed ? 0.5 : 1,
+        minWidth: 43,
+        height: small ? 40 : 50,
+        alignItems: 'center',
+        justifyContent: 'center',
+      })}
+    >
+      {Icon ? <Icon color={white} size={20} /> : <T b>+1 min</T>}
+    </Pressable>
+  );
   return (
     <ScrollView
+      bounces={false}
       contentContainerStyle={{
-        padding: compact ? 10 : 20,
-        gap: compact ? 8 : 23,
+        paddingHorizontal: small ? 14 : width > 980 ? 44 : 21,
+        paddingVertical: small ? 4 : 18,
+        gap: small ? 5 : 14,
         flexGrow: 1,
         justifyContent: 'space-between',
       }}
     >
       <View style={css.space}>
-        <T b size={16} lines={1} style={css.grow}>
-          {r.name}
-        </T>
-        <T c={blue}>
-          {r.sim ? 'SIM' : s.free ? 'FREE' : 'ERG'} · {clock(r.elapsed)}
-        </T>
-        <Btn title="End" small danger on={confirm} style={{ marginLeft: 12 }} />
+        <View style={[css.row, css.grow]}>
+          <Svg width={28} height={23} viewBox="0 0 45 33">
+            <Path d={mark} fill="#5987ff" />
+          </Svg>
+          <T size={16} b lines={1} style={{ flexShrink: 1 }}>
+            {r.name}
+          </T>
+          {label(r.sim ? 'Sim' : s.free ? 'Free' : 'ERG', blue)}
+        </View>
+        <Pressable hitSlop={9} onPress={confirm} style={{ padding: 7 }}>
+          <T b c="#ff9d94">
+            End
+          </T>
+        </Pressable>
       </View>
       <View style={css.row}>
-        {metric('Power', r.power, '#ffdc72')}
-        {metric('Target', r.target || '—', blue)}
-        {metric('RPM', r.rpm || '—')}
-        {metric('BPM', r.hr || '—', '#ff8d99')}
+        {r.steps.length > 26 ? (
+          <View style={{ height: 4, backgroundColor: edge, flex: 1 }}>
+            <View
+              style={{
+                height: 4,
+                backgroundColor: lime,
+                width: ((progress / total) * 100 + '%') as any,
+              }}
+            />
+          </View>
+        ) : (
+          r.steps.map((step: any, i: number) => (
+            <View
+              key={i}
+              style={{
+                flex: step.seconds,
+                backgroundColor: i < r.index ? blue : '#252c38',
+                height: 4,
+                borderRadius: 1,
+              }}
+            >
+              {r.index === i && (
+                <View
+                  style={{
+                    height: 4,
+                    backgroundColor: lime,
+                    width: ((100 * r.at) / step.seconds + '%') as any,
+                  }}
+                />
+              )}
+            </View>
+          ))
+        )}
       </View>
-      <View style={css.space}>
-        <View style={css.grow}>
-          <T c={blue} b>
-            {r.notice ||
-              (r.paused
-                ? 'Paused'
-                : 'Interval ' + (r.index + 1) + ' / ' + r.steps.length)}
-            {s.cadence ? '   ·   ' + s.cadence.join('–') + ' rpm' : ''}
-          </T>
-          <T c={muted} lines={2}>
-            {s.message || 'Keep a smooth cadence'}
+      <View
+        style={{ ...css.row, alignItems: 'center', gap: horizontal ? 24 : 10 }}
+      >
+        <View style={{ flex: 1.03 }}>
+          <View style={[css.row, { alignItems: 'flex-start' }]}>
+            {stat('Power', r.power, 'W', lime, big)}
+            {time}
+          </View>
+          {!small && !!r.target && (
+            <View
+              style={{ marginTop: 9, height: 20, justifyContent: 'center' }}
+            >
+              <View style={css.space}>
+                {Array.from({ length: 41 }, (_, k) => (
+                  <View
+                    key={k}
+                    style={{
+                      backgroundColor:
+                        k === 20
+                          ? white
+                          : k >= 16 && k <= 24
+                          ? '#7194c9'
+                          : '#424956',
+                      height: k === 20 ? 19 : k % 5 === 0 ? 12 : 6,
+                      width: k === 20 ? 2 : 1,
+                    }}
+                  />
+                ))}
+              </View>
+              <View
+                style={{
+                  position: 'absolute',
+                  left: (delta * 100 + '%') as any,
+                  marginLeft: -3,
+                  backgroundColor: lime,
+                  width: 6,
+                  height: 18,
+                  borderRadius: 4,
+                }}
+              />
+            </View>
+          )}
+        </View>
+        {horizontal && aux}
+      </View>
+      {!horizontal && aux}
+      <View style={{ gap: small ? 1 : 4 }}>
+        <View style={css.space}>
+          {label(
+            r.paused
+              ? 'Paused'
+              : 'Interval  ' + pad(r.index + 1) + ' / ' + pad(r.steps.length),
+            blue,
+          )}
+          <T size={12} c={muted}>
+            {clock(r.elapsed)} elapsed
           </T>
         </View>
-        <T size={compact ? 29 : 42} b>
-          {clock(s.seconds - r.at)}
+        <T b size={small ? 14 : 18} lines={2}>
+          {r.notice ||
+            (r.paused
+              ? 'Ready when you are'
+              : s.message || 'Hold a smooth cadence')}
         </T>
+        {!r.notice && s.cadence && !r.paused && (
+          <T size={small ? 12 : 14} c={muted}>
+            Aim for {s.cadence.join('–')} rpm
+          </T>
+        )}
       </View>
-      <View style={{ gap: 6 }}>
+      <View style={{ gap: 7 }}>
         <Chart
           w={r}
           f={r.ftp}
-          height={compact ? 75 : Math.min(235, height * 0.22)}
+          height={
+            small
+              ? Math.max(48, height - 320)
+              : Math.min(300, height * (horizontal ? 0.26 : 0.171))
+          }
           progress={progress}
           trace={r.trace}
         />
         <View style={css.space}>
-          <T c={muted}>
+          <T size={13} c={muted}>
             {n
               ? 'Next   ' +
                 (n.free
@@ -274,22 +416,53 @@ function Player({ r }: { r: any }) {
                 clock(n.seconds)
               : 'Final interval'}
           </T>
-          <T c={muted}>{clock(total - progress)} left</T>
+          <T size={13} c={muted}>
+            {clock(total - progress)} left
+          </T>
         </View>
       </View>
-      <View style={{ ...css.row, justifyContent: 'center', flexWrap: 'wrap' }}>
-        <Btn hint="Lower intensity" icon={Minus} on={act('minus')} />
-        <T b>{r.percent}%</T>
-        <Btn hint="Increase intensity" icon={Plus} on={act('plus')} />
+      <View
+        style={{
+          flexDirection: horizontal ? 'row' : 'column',
+          gap: small ? 10 : 14,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <View
+          style={{
+            ...css.space,
+            width: horizontal ? '62%' : '100%',
+            maxWidth: 580,
+          }}
+        >
+          <View
+            style={{
+              ...css.row,
+              gap: 2,
+              borderRadius: 50,
+              backgroundColor: panel,
+            }}
+          >
+            {control('minus', Minus, 'Lower intensity')}
+            <T b>{r.percent}%</T>
+            {control('plus', Plus, 'Raise intensity')}
+          </View>
+          {control('repeat', RotateCcw, 'Restart interval')}
+          {control('extend', null, 'Add one minute')}
+          {control('skip', SkipForward, 'Skip interval')}
+        </View>
         <Btn
           icon={r.paused ? Play : Pause}
           primary
-          title={r.paused ? 'Resume' : 'Pause'}
+          title={r.paused ? 'Resume ride' : 'Pause ride'}
           on={act('pause')}
+          style={{
+            width: horizontal ? '30%' : '100%',
+            height: small ? 42 : 54,
+            maxWidth: horizontal ? 330 : 580,
+          }}
         />
-        <Btn hint="Restart interval" icon={RotateCcw} on={act('repeat')} />
-        <Btn title="+1 min" on={act('extend')} />
-        <Btn hint="Skip interval" icon={SkipForward} on={act('skip')} />
       </View>
     </ScrollView>
   );
@@ -499,6 +672,18 @@ function Home() {
       notify(e);
     }
   }
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (live) return false;
+      if (move) setMove(false);
+      else if (page === 'devices' && chosen) setPage('detail');
+      else if (page || summary) home();
+      else if (tab !== 0) home(0);
+      else return false;
+      return true;
+    });
+    return () => sub.remove();
+  }, [page, summary, tab, live, chosen, move]);
   if (live) return <Player r={live} />;
   const f = plan.ftp;
   const open = (w: Workout, s?: Session) => {
@@ -506,27 +691,15 @@ function Home() {
     pick(s);
     setPage('detail');
   };
-  const card = (w: Workout, s?: Session) => {
-    const m = stats(w, f);
-    return (
-      <Pressable
-        key={s?.id || w.id}
-        onPress={() => open(w, s)}
-        style={css.card}
-      >
-        <View style={css.space}>
-          <T size={19} b lines={1} style={css.grow}>
-            {w.name}
-          </T>
-          <ArrowUpRight color={muted} size={19} />
-        </View>
-        <T c={muted}>
-          {mins(m.seconds)} · {m.tss} TSS · {m.intensity} IF
-        </T>
-        <Chart w={w} f={f} height={76} />
-      </Pressable>
-    );
-  };
+  const card = (w: Workout, s?: Session, large = false) => (
+    <Poster
+      key={s?.id || w.id}
+      w={w}
+      f={f}
+      large={large}
+      on={() => open(w, s)}
+    />
+  );
   const done = (s: Session) => rides.some(r => r.session === s.id && !r.sim);
   const onDay = (d: string) =>
     plan.sessions.filter(s => s.date === d && !done(s));
@@ -544,7 +717,13 @@ function Home() {
   const calendar = (
     <View style={{ gap: 14 }}>
       <View style={css.space}>
-        <T lines={1} style={{ flexShrink: 1 }} size={width < 395 ? 17 : 21} b>
+        <T
+          lines={1}
+          display={false}
+          style={{ flexShrink: 1 }}
+          size={width < 400 ? 18 : 22}
+          b
+        >
           {month(day)}
         </T>
         <View style={css.row}>
@@ -592,11 +771,15 @@ function Home() {
                     flex: 1,
                     alignItems: 'center',
                     gap: 6,
-                    paddingVertical: 9,
-                    backgroundColor: active ? '#285ee6' : panel,
-                    borderRadius: 9,
+                    paddingVertical: 7,
+                    backgroundColor: active
+                      ? cobalt
+                      : full
+                      ? panel
+                      : 'transparent',
+                    borderRadius: full ? 7 : 18,
                     opacity: !full || inside ? 1 : 0.42,
-                    minHeight: full && wide ? 87 : 52,
+                    minHeight: full && wide ? 88 : 47,
                   }}
                 >
                   <T c={!active && d === date() ? blue : white} b>
@@ -606,7 +789,15 @@ function Home() {
                     <View style={{ width: '95%' }}>
                       {ss.slice(0, 1).map(s => (
                         <View key={s.id}>
-                          <Chart w={s.workout} f={f} height={20} />
+                          <Chart
+                            mini
+                            accent={
+                              active ? white : identity(s.workout, f).color
+                            }
+                            w={s.workout}
+                            f={f}
+                            height={25}
+                          />
                           <T size={10} lines={1}>
                             {s.workout.name}
                           </T>
@@ -645,8 +836,17 @@ function Home() {
           </View>
         ))}
       </View>
-      <Pressable style={{ alignSelf: 'center' }} onPress={() => setFull(!full)}>
-        <T c={blue}>{full ? 'Show week' : 'Show month'}</T>
+      <Pressable
+        accessibilityLabel={full ? 'Show week' : 'Show month'}
+        hitSlop={10}
+        style={{ alignSelf: 'center', marginTop: -11 }}
+        onPress={() => setFull(!full)}
+      >
+        {full ? (
+          <ChevronUp color={muted} size={18} />
+        ) : (
+          <ChevronDown color={muted} size={18} />
+        )}
       </Pressable>
     </View>
   );
@@ -663,7 +863,7 @@ function Home() {
   const details = (
     <View style={{ gap: 14 }}>
       <View style={css.space}>
-        <T size={19} b>
+        <T size={21} b>
           {pretty(day)}
         </T>
         <Btn
@@ -673,7 +873,7 @@ function Home() {
           on={() => setPage('plan')}
         />
       </View>
-      {sessions.map(s => card(s.workout, s))}
+      {sessions.map(s => card(s.workout, s, true))}
       {completed.map(r => (
         <Pressable
           key={r.id}
@@ -696,26 +896,49 @@ function Home() {
       ))}
       {!sessions.length && !completed.length && (
         <>
-          <T c={muted}>No session planned. Ride from your library.</T>
-          {card(plan.workouts[1] || plan.workouts[0])}
+          <T c={muted}>Nothing planned. Try this from your library.</T>
+          {card(plan.workouts[1] || plan.workouts[0], undefined, true)}
         </>
       )}
-      <View style={css.card}>
-        {label('Week of ' + pretty(week))}
+      <View
+        style={{
+          marginTop: 9,
+          gap: 14,
+          paddingTop: 19,
+          borderTopWidth: 1,
+          borderColor: edge,
+        }}
+      >
         <View style={css.space}>
-          <T b size={18}>
-            {mins(logged)} ridden
+          {label(week === monday(date()) ? 'This week' : 'Week totals')}
+          <T size={12} c={muted}>
+            {pretty(week).split(' ').slice(1).join(' ')} –{' '}
+            {pretty(weekly[6]).split(' ').slice(1).join(' ')}
           </T>
-          <T c={muted}>{mins(planned)} remaining</T>
         </View>
-        <View style={{ height: 5, backgroundColor: edge, borderRadius: 4 }}>
+        <View style={css.row}>
+          {[
+            [mins(logged), 'Ridden'],
+            [mins(planned), 'Remaining'],
+            [String(weekly.flatMap(onDay).length), 'To ride'],
+          ].map(([val, key]) => (
+            <View style={{ flex: 1, gap: 4 }} key={key}>
+              <T display size={31}>
+                {val}
+              </T>
+              <T c={muted} size={12}>
+                {key}
+              </T>
+            </View>
+          ))}
+        </View>
+        <View style={{ height: 4, backgroundColor: edge }}>
           <View
             style={{
-              height: 5,
+              height: 4,
               width: ((100 * logged) / Math.max(1, logged + planned) +
                 '%') as any,
-              backgroundColor: green,
-              borderRadius: 4,
+              backgroundColor: blue,
             }}
           />
         </View>
@@ -797,40 +1020,80 @@ function Home() {
     const record = rides.find(r => r.id === summary.id);
     body = (
       <>
-        <T size={24} b>
-          {summary.name}
-        </T>
-        <T c={green}>
-          {clock(rows.length)} · {record?.status || 'Saved locally'}
-        </T>
-        <View style={css.card}>
-          <Chart
-            w={{ id: '', name: '', steps: [] }}
-            samples={rows}
-            f={summary.ftp}
-            height={165}
-          />
-          <T c={muted}>Yellow Actual power Blue Target</T>
-          {['Power', 'Cadence', 'Heart rate', 'Target'].map((a, i) => (
-            <View key={a} style={css.space}>
-              <T c={muted}>{a}</T>
-              <T b>
-                {avg(i + 1)} {['W', 'rpm', 'bpm', 'W'][i]}
+        <View style={{ gap: 5 }}>
+          {label(summary.sim ? 'Simulation complete' : 'Ride complete', lime)}
+          <T display lines={2} size={44}>
+            {summary.name.toUpperCase()}
+          </T>
+          <T c={muted}>
+            {record?.status || 'Saved locally'} · {summary.ftp} W FTP
+          </T>
+        </View>
+        <View
+          style={{
+            ...css.row,
+            justifyContent: 'space-between',
+            marginVertical: 6,
+          }}
+        >
+          {[
+            ['Time', clock(rows.length)],
+            ['Avg power', avg(1) + ' W'],
+            ['TSS', Math.round((rows.length * (np / summary.ftp) ** 2) / 36)],
+          ].map(([k, v]) => (
+            <View key={k} style={{ flex: 1 }}>
+              {label(String(k))}
+              <T size={42} display>
+                {v}
               </T>
             </View>
           ))}
-          <View style={css.space}>
-            <T c={muted}>Normalised power</T>
-            <T b>{Math.round(np)} W</T>
-          </View>
-          <View style={css.space}>
-            <T c={muted}>Training stress</T>
-            <T b>
-              {Math.round((rows.length * (np / summary.ftp) ** 2) / 36)} TSS
+        </View>
+        <Chart
+          w={{ id: '', name: '', steps: [] }}
+          samples={rows}
+          f={summary.ftp}
+          height={173}
+        />
+        <View style={{ ...css.row, gap: 22 }}>
+          {[
+            ['Recorded', lime],
+            ['Target', blue],
+          ].map(([k, col]) => (
+            <View key={k} style={css.row}>
+              <View style={{ width: 16, height: 3, backgroundColor: col }} />
+              <T size={12} c={muted}>
+                {k}
+              </T>
+            </View>
+          ))}
+        </View>
+        {[
+          'Normalised power',
+          'Average target',
+          'Average cadence',
+          'Average heart rate',
+        ].map((name, i) => (
+          <View
+            key={name}
+            style={[
+              css.space,
+              { borderTopWidth: 1, borderColor: edge, paddingTop: 12 },
+            ]}
+          >
+            <T c={muted}>{name}</T>
+            <T b size={16}>
+              {
+                [
+                  Math.round(np) + ' W',
+                  avg(4) + ' W',
+                  avg(2) + ' rpm',
+                  avg(3) ? avg(3) + ' bpm' : '—',
+                ][i]
+              }
             </T>
           </View>
-          <T c={muted}>FTP at start {summary.ftp} W</T>
-        </View>
+        ))}
         {connected &&
           record &&
           !['Simulation', 'Synced'].includes(record.status) && (
@@ -850,21 +1113,12 @@ function Home() {
       <>
         <T c={blue}>{pretty(day)}</T>
         {plan.workouts.map(w => (
-          <Pressable
+          <Poster
+            w={w}
             key={w.id}
-            style={css.card}
-            onPress={() =>
-              change({ action: 'schedule', workout: w.id, date: day })
-            }
-          >
-            <View style={css.space}>
-              <T size={17} b>
-                {w.name}
-              </T>
-              <Plus color={blue} />
-            </View>
-            <Chart w={w} f={f} height={54} />
-          </Pressable>
+            f={f}
+            on={() => change({ action: 'schedule', workout: w.id, date: day })}
+          />
         ))}
       </>
     );
@@ -872,36 +1126,57 @@ function Home() {
     const m = stats(chosen, f);
     body = (
       <>
-        <T b size={26}>
-          {chosen.name}
-        </T>
-        <T c={muted}>
-          {mins(m.seconds)} · {m.tss} TSS · {m.intensity} IF · {f} W FTP
-        </T>
-        <Chart w={chosen} f={f} height={146} />
+        <Poster detail w={chosen} f={f} />
+        <View style={css.space}>
+          {label('Power profile')}
+          <T size={12} c={muted}>
+            FTP {f} W
+          </T>
+        </View>
+        <Chart w={chosen} f={f} height={102} />
+        <View style={[css.space, { marginTop: -10 }]}>
+          {[0, 0.25, 0.5, 0.75, 1].map(q => (
+            <T key={q} size={11} c={muted}>
+              {clock(Math.round(m.seconds * q))}
+            </T>
+          ))}
+        </View>
         <Btn
           title={opts.sim ? 'Start simulation' : 'Start ride'}
           primary
           icon={Play}
           on={start}
         />
-        <Btn
-          title={opts.sim ? 'Simulator' : opts.trainerName || 'Connect trainer'}
-          icon={Bluetooth}
-          on={() => setPage('devices')}
-        />
-        {session ? (
-          <View style={css.row}>
-            <Btn title="Reschedule" on={() => setMove(!move)} />
+        <View style={{ ...css.space, flexWrap: 'wrap', gap: 8 }}>
+          <Pressable
+            style={css.row}
+            onPress={() => setPage('devices')}
+            hitSlop={8}
+          >
+            <Bluetooth size={17} color={blue} />
+            <T b>
+              {opts.sim ? 'Simulator' : opts.trainerName || 'Connect trainer'}
+            </T>
+          </Pressable>
+          {session ? (
+            <View style={css.row}>
+              <Btn small title="Reschedule" on={() => setMove(!move)} />
+              <Btn
+                small
+                danger
+                title="Remove"
+                on={() => change({ action: 'remove', session: session.id })}
+              />
+            </View>
+          ) : (
             <Btn
-              danger
-              title="Remove"
-              on={() => change({ action: 'remove', session: session.id })}
+              small
+              title="Schedule"
+              icon={CalendarPlus}
+              on={() => setMove(!move)}
             />
-          </View>
-        ) : (
-          <Btn title="Schedule" icon={CalendarPlus} on={() => setMove(!move)} />
-        )}
+          )}
+        </View>
         {move && (
           <>
             {calendar}
@@ -918,26 +1193,52 @@ function Home() {
             />
           </>
         )}
-        {label('Intervals')}
-        {chosen.steps.map((s, i) => (
-          <View key={i} style={css.space}>
-            <T c={muted}>
-              {pad(i + 1)} {clock(s.seconds)}
-            </T>
-            <T>
-              {s.free
-                ? 'Free ride'
-                : s.ramp
-                ? s.ramp.join(' → ') + '%'
-                : s.ftp
-                ? s.ftp + '% FTP'
-                : s.watts + ' W'}
-            </T>
-            <T b c={blue}>
-              {target(s, f, 0)} W
-            </T>
-          </View>
-        ))}
+        <View style={{ marginTop: 8, gap: 13 }}>
+          {label('Intervals  /  ' + pad(chosen.steps.length))}
+          {chosen.steps.map((s, i) => {
+            const a = target(s, f, 0),
+              b = target(s, f, s.seconds);
+            return (
+              <View
+                key={i}
+                style={[
+                  css.row,
+                  {
+                    borderTopWidth: 1,
+                    borderColor: edge,
+                    paddingTop: 13,
+                    gap: 14,
+                  },
+                ]}
+              >
+                <T c={muted} size={12}>
+                  {pad(i + 1)}
+                </T>
+                <View
+                  style={{
+                    width: 4,
+                    height: 24,
+                    backgroundColor: a >= f * 0.8 ? blue : '#4c6085',
+                    borderRadius: 2,
+                  }}
+                />
+                <T b style={{ width: 54 }}>
+                  {clock(s.seconds)}
+                </T>
+                <T c={muted} style={css.grow}>
+                  {s.free
+                    ? 'Free ride'
+                    : s.ramp
+                    ? s.ramp.join('–') + '%'
+                    : s.ftp
+                    ? s.ftp + '% FTP'
+                    : 'Fixed'}
+                </T>
+                <T b>{s.free ? '—' : (s.ramp ? a + '–' + b : a) + ' W'}</T>
+              </View>
+            );
+          })}
+        </View>
       </>
     );
   } else if (tab === 0)
@@ -950,13 +1251,31 @@ function Home() {
   else if (tab === 1)
     body = (
       <>
-        {label(plan.workouts.length + ' saved workouts')}
-        {plan.workouts.map(w => card(w))}
+        <View style={css.space}>
+          <T size={30} b>
+            Library
+          </T>
+          {label(pad(plan.workouts.length) + ' saved')}
+        </View>
+        {wide ? (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
+            {plan.workouts.map(w => (
+              <View key={w.id} style={{ width: width >= 1100 ? '32%' : '48%' }}>
+                {card(w)}
+              </View>
+            ))}
+          </View>
+        ) : (
+          plan.workouts.map(w => card(w))
+        )}
       </>
     );
   else
     body = (
       <>
+        <T size={30} b>
+          Settings
+        </T>
         <View style={css.card}>
           {label('Functional threshold power · watts')}
           <View style={css.row}>
@@ -1045,46 +1364,31 @@ function Home() {
     );
   return (
     <View style={css.grow}>
-      <View style={[css.space, { paddingHorizontal: 19, paddingVertical: 14 }]}>
-        <View style={css.row}>
-          {header ? (
-            <Pressable hitSlop={10} onPress={back}>
-              <ArrowLeft size={24} color={white} />
-            </Pressable>
+      <View style={[css.space, { paddingHorizontal: 20, paddingVertical: 13 }]}>
+        {header ? (
+          <Pressable hitSlop={10} style={css.row} onPress={back}>
+            <ArrowLeft color={white} size={21} />
+            <T b size={17}>
+              {summary
+                ? 'Ride summary'
+                : page === 'detail'
+                ? 'Workout'
+                : page === 'plan'
+                ? 'Plan a ride'
+                : 'Devices'}
+            </T>
+          </Pressable>
+        ) : (
+          <Logo />
+        )}
+        <Pressable style={css.row} hitSlop={9} onPress={() => home(2)}>
+          {status === 'Synced' ? (
+            <CloudCheck size={17} color={green} />
           ) : (
-            <View
-              style={{
-                padding: 6,
-                backgroundColor: '#2e67f5',
-                borderRadius: 10,
-              }}
-            >
-              <Zap color="white" fill="white" size={19} />
-            </View>
+            <Smartphone size={15} color={muted} />
           )}
-          <T size={23} b>
-            {summary
-              ? 'Ride summary'
-              : page === 'detail'
-              ? 'Workout'
-              : page === 'plan'
-              ? 'Plan a ride'
-              : page === 'devices'
-              ? 'Devices'
-              : ['Calendar', 'Library', 'Settings'][tab]}
-          </T>
-        </View>
-        <Pressable style={css.row} onPress={() => home(2)}>
-          <View
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: 4,
-              backgroundColor: status === 'Synced' ? green : muted,
-            }}
-          />
           <T size={12} c={muted}>
-            {status}
+            {status === 'Local' ? 'On device' : status}
           </T>
         </Pressable>
       </View>
@@ -1099,12 +1403,13 @@ function Home() {
           />
         }
         contentContainerStyle={{
-          padding: 18,
-          gap: 17,
-          maxWidth: wide && !header && tab === 0 ? 1300 : 680,
+          padding: 19,
+          paddingTop: 6,
+          gap: 15,
+          maxWidth: wide && !header && tab !== 2 ? 1300 : 680,
           width: '100%',
           alignSelf: 'center',
-          paddingBottom: 45,
+          paddingBottom: 24,
         }}
       >
         {body}
@@ -1113,7 +1418,7 @@ function Home() {
         style={[
           css.space,
           {
-            backgroundColor: '#10131a',
+            backgroundColor: bg,
             borderTopWidth: 1,
             borderColor: edge,
             paddingTop: 12,
@@ -1125,10 +1430,28 @@ function Home() {
           <Pressable
             key={i}
             onPress={() => home(i)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: tab === i }}
             style={{ alignItems: 'center', gap: 5, flex: 1 }}
           >
-            <Icon color={tab === i ? blue : muted} size={21} />
-            <T size={12} c={tab === i ? blue : muted}>
+            {tab === i && (
+              <View
+                style={{
+                  position: 'absolute',
+                  height: 2,
+                  width: 36,
+                  top: -12,
+                  borderRadius: 1,
+                  backgroundColor: blue,
+                }}
+              />
+            )}
+            <Icon
+              color={tab === i ? white : muted}
+              size={21}
+              strokeWidth={tab === i ? 2.45 : 1.6}
+            />
+            <T b size={11} c={tab === i ? white : muted}>
               {['Calendar', 'Library', 'Settings'][i]}
             </T>
           </Pressable>

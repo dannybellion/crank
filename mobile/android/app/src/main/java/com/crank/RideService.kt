@@ -129,7 +129,10 @@ class RideService : Service() {
     }
     var pane: LinearLayout? = null
     var ending = false
-    lateinit var line: TextView
+    lateinit var line: LinearLayout
+    lateinit var wattsLabel: TextView
+    lateinit var remainingLabel: TextView
+    lateinit var sub: TextView
     lateinit var toggle: Button
     lateinit var config: JSONObject
     lateinit var steps: JSONArray
@@ -335,12 +338,38 @@ class RideService : Service() {
                 )
             val panel = LinearLayout(this)
             panel.orientation = LinearLayout.VERTICAL
-            panel.setBackgroundColor(Color.rgb(21, 26, 36))
-            line = TextView(this)
-            line.setTextColor(Color.WHITE)
-            line.textSize = 17f
-            line.setPadding(25, 16, 25, 8)
-            panel.addView(line)
+            val density = resources.displayMetrics.density
+            fun dp(value: Int) = (value * density).toInt()
+            panel.background =
+                android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.rgb(13, 16, 21))
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(dp(1), Color.rgb(53, 59, 72))
+                }
+            panel.elevation = dp(7).toFloat()
+            panel.setPadding(dp(14), dp(9), dp(14), dp(11))
+            line = LinearLayout(this)
+            val face = Typeface.createFromAsset(assets, "fonts/BarlowCondensed-Bold.ttf")
+            fun reading(color: Int) =
+                TextView(this).apply {
+                    typeface = face
+                    setTextColor(color)
+                    textSize = 33f
+                    setSingleLine(true)
+                    includeFontPadding = false
+                    line.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+            wattsLabel = reading(Color.rgb(226, 252, 99))
+            remainingLabel = reading(Color.WHITE).apply { gravity = Gravity.END }
+            panel.addView(line, LinearLayout.LayoutParams(dp(238), -2))
+            sub =
+                TextView(this).apply {
+                    textSize = 12f
+                    setTextColor(Color.rgb(180, 192, 211))
+                    setPadding(0, dp(3), 0, dp(10))
+                    gravity = Gravity.CENTER
+                }
+            panel.addView(sub)
             var x = 0f
             var y = 0f
             line.setOnTouchListener { _, e ->
@@ -360,12 +389,28 @@ class RideService : Service() {
             for ((label, op) in listOf("−" to "minus", "Ⅱ" to "pause", "+" to "plus")) {
                 val b = Button(this)
                 b.text = label
-                b.setBackgroundColor(
-                    if (op == "pause") Color.rgb(41, 101, 245) else Color.rgb(37, 44, 60)
-                )
+                b.background =
+                    android.graphics.drawable.GradientDrawable().apply {
+                        setColor(
+                            if (op == "pause") Color.rgb(48, 95, 255) else Color.rgb(34, 38, 47)
+                        )
+                        cornerRadius = dp(21).toFloat()
+                    }
                 b.setTextColor(Color.WHITE)
+                b.textSize = 18f
+                b.contentDescription =
+                    when (op) {
+                        "minus" -> "Decrease intensity"
+                        "plus" -> "Increase intensity"
+                        else -> "Pause or resume"
+                    }
                 b.setOnClickListener { action(op) }
-                row.addView(b)
+                row.addView(
+                    b,
+                    LinearLayout.LayoutParams(dp(if (op == "pause") 94 else 63), dp(43)).apply {
+                        setMargins(dp(3), 0, dp(3), 0)
+                    },
+                )
                 if (op == "pause") toggle = b
             }
             runCatching {
@@ -374,9 +419,11 @@ class RideService : Service() {
             }
         }
         val t = maxOf(0, duration() - at)
-        line.text =
-            "  $power W     →  $watts W      %02d:%02d\n  ♥ $hr      $rpm rpm      $percent%%"
-                .format(t / 60, t % 60)
+        wattsLabel.text = "$power W"
+        remainingLabel.text = "%02d:%02d".format(t / 60, t % 60)
+        sub.text =
+            if (paused) "Paused   ·   $percent%"
+            else "→ $watts W    ·    $rpm rpm    ·    ♥ $hr    ·    $percent%"
         toggle.text = if (paused) "▶" else "Ⅱ"
     }
 
