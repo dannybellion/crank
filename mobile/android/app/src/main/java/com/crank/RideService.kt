@@ -77,6 +77,15 @@ class RideModule(val ctx: ReactApplicationContext) : ReactContextBaseJavaModule(
                         check(service == null && !meta.exists()) {
                             "Finish the previous ride first"
                         }
+                        scan?.let { cb ->
+                            runCatching {
+                                ctx.getSystemService(BluetoothManager::class.java)
+                                    .adapter
+                                    .bluetoothLeScanner
+                                    ?.stopScan(cb)
+                            }
+                            scan = null
+                        }
                         val intent = Intent(ctx, RideService::class.java).putExtra("config", data)
                         if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent)
                         else ctx.startService(intent)
@@ -175,6 +184,8 @@ class RideService : Service() {
             .put("at", at)
             .put("elapsed", elapsed)
             .put("notice", notice)
+            .put("trainerDetails", bike?.diagnostics())
+            .put("trainerReady", sim || bike?.ready == true)
             .put("paused", paused)
             .put("sim", sim)
             .put("trace", JSONArray(trace))
@@ -227,8 +238,12 @@ class RideService : Service() {
         if (ending) return
         when (op) {
             "pause" -> {
+                if (paused && !sim && bike?.ready != true) return
                 paused = !paused
-                if (!paused) notice = ""
+                if (!paused) {
+                    notice = ""
+                    bike?.lastData = SystemClock.elapsedRealtime()
+                }
                 next = 0
             }
             "plus" -> percent = minOf(150, percent + 1)
@@ -427,7 +442,8 @@ class RideService : Service() {
         sub.text =
             if (paused) "Paused   ·   $percent%"
             else "→ $watts W    ·    $rpm rpm    ·    $hr bpm    ·    $percent%"
-        toggle.text = if (paused) "▶" else "Ⅱ"
+        toggle.isEnabled = sim || bike?.ready == true
+        toggle.text = if (!toggle.isEnabled) "…" else if (paused) "▶" else "Ⅱ"
     }
 
     fun finish() {

@@ -33,6 +33,7 @@ import {
   Play,
   Pause,
   Bluetooth,
+  Check,
   ArrowLeft,
   SkipForward,
   RotateCcw,
@@ -194,6 +195,12 @@ function Player({ r }: { r: any }) {
   const available = height - insets.top - insets.bottom;
   const horizontal = width > height,
     small = horizontal && available < 520;
+  const waiting = r.trainerReady === false;
+  const showTrainer = () =>
+    Alert.alert(
+      'Trainer details',
+      r.trainerDetails || r.notice || 'Connecting…',
+    );
   const s = r.steps[r.index],
     n = r.steps[r.index + 1];
   const before = r.steps
@@ -338,7 +345,20 @@ function Player({ r }: { r: any }) {
           <T size={16} b lines={1} style={{ flexShrink: 1 }}>
             {r.name}
           </T>
-          {label(r.sim ? 'Sim' : s.free ? 'Free' : 'ERG', blue)}
+          {r.trainerDetails ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Trainer details"
+              style={{ ...css.row, gap: 3 }}
+              hitSlop={8}
+              onPress={showTrainer}
+            >
+              <Bluetooth size={15} color={blue} />
+              {label(waiting ? 'Setup' : s.free ? 'Free' : 'ERG', blue)}
+            </Pressable>
+          ) : (
+            label(r.sim ? 'Sim' : s.free ? 'Free' : 'ERG', blue)
+          )}
         </View>
         <Pressable
           hitSlop={9}
@@ -439,7 +459,9 @@ function Player({ r }: { r: any }) {
       <View style={{ gap: small ? 1 : 4, minHeight: small ? 39 : 67 }}>
         <View style={css.space}>
           {label(
-            r.paused
+            waiting
+              ? 'Connecting'
+              : r.paused
               ? 'Paused'
               : 'Interval  ' + pad(r.index + 1) + ' / ' + pad(r.steps.length),
             blue,
@@ -539,10 +561,16 @@ function Player({ r }: { r: any }) {
           {control('skip', SkipForward, 'Skip interval')}
         </View>
         <Btn
-          icon={r.paused ? Play : Pause}
+          icon={waiting ? Bluetooth : r.paused ? Play : Pause}
           primary
-          title={r.paused ? 'Resume ride' : 'Pause ride'}
-          on={act('pause')}
+          title={
+            waiting
+              ? 'Trainer details'
+              : r.paused
+              ? 'Resume ride'
+              : 'Pause ride'
+          }
+          on={waiting ? showTrainer : act('pause')}
           style={{
             width: horizontal ? '30%' : '100%',
             height: small ? 42 : 54,
@@ -1044,47 +1072,92 @@ function Home() {
       />
     </View>
   );
+  const selectedDevice = (role: 'trainer' | 'strap') => {
+    const trainer = role === 'trainer';
+    return (
+      <View style={{ ...css.space, minHeight: 35 }}>
+        <T style={css.grow}>
+          {opts[role + 'Name'] ||
+            (trainer ? 'No trainer selected' : 'Optional chest strap')}
+        </T>
+        {!!opts[role] && (
+          <Btn
+            small
+            title="Forget"
+            hint={trainer ? 'Forget trainer' : 'Forget heart rate monitor'}
+            on={() => options({ [role]: '', [role + 'Name']: '' })}
+          />
+        )}
+      </View>
+    );
+  };
   const deviceSettings = (
     <View style={css.card}>
       {toggle('Simulated ride', 'sim')}
       {android && toggle('Floating player', 'mini')}
       {label('Trainer · Bluetooth FTMS')}
-      <T>{opts.trainerName || 'No trainer selected'}</T>
+      {selectedDevice('trainer')}
       {label('Heart rate')}
-      <View style={css.space}>
-        <T>{opts.strapName || 'Optional chest strap'}</T>
-        {!!opts.strap && (
-          <Btn
-            small
-            title="Forget"
-            on={() => options({ strap: '', strapName: '' })}
-          />
-        )}
-      </View>
+      {selectedDevice('strap')}
       <Btn
         title={scanning ? 'Scanning…' : 'Find devices'}
         icon={Bluetooth}
         on={() => !scanning && discover()}
       />
-      {devices.map(d => (
-        <View key={d.id} style={{ gap: 8 }}>
-          <T>{d.name}</T>
-          <View style={css.row}>
-            <Btn
-              small
-              title="Use as trainer"
-              on={() =>
-                options({ trainer: d.id, trainerName: d.name, sim: false })
-              }
-            />
-            <Btn
-              small
-              title="Use as HR"
-              on={() => options({ strap: d.id, strapName: d.name })}
-            />
+      {devices.map(d => {
+        const trainer = d.id === opts.trainer;
+        const strap = d.id === opts.strap;
+        return (
+          <View key={d.id} style={{ gap: 8 }}>
+            <T>{d.name}</T>
+            {trainer || strap ? (
+              <View style={{ gap: 4 }}>
+                <View
+                  accessible
+                  accessibilityLiveRegion="polite"
+                  style={{ gap: 4 }}
+                >
+                  <View style={css.row}>
+                    <Check size={16} color={green} />
+                    <T b size={13} c={green}>
+                      {trainer
+                        ? 'Trainer selected'
+                        : 'Heart rate monitor selected'}
+                    </T>
+                  </View>
+                  <T size={13} c={muted}>
+                    {opts.sim
+                      ? 'Simulated rides skip Bluetooth.'
+                      : 'Connects when you start a ride.'}
+                  </T>
+                </View>
+                {trainer && opts.sim && (
+                  <Btn
+                    small
+                    title="Turn off simulation"
+                    on={() => options({ sim: false })}
+                  />
+                )}
+              </View>
+            ) : (
+              <View style={{ ...css.row, flexWrap: 'wrap' }}>
+                <Btn
+                  small
+                  title="Use as trainer"
+                  on={() =>
+                    options({ trainer: d.id, trainerName: d.name, sim: false })
+                  }
+                />
+                <Btn
+                  small
+                  title="Use as HR"
+                  on={() => options({ strap: d.id, strapName: d.name })}
+                />
+              </View>
+            )}
           </View>
-        </View>
-      ))}
+        );
+      })}
       {chosen && <Btn primary icon={Play} title="Start ride" on={start} />}
     </View>
   );

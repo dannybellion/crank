@@ -3,10 +3,8 @@
 package com.crank
 
 import android.bluetooth.*
-import android.bluetooth.le.*
 import android.os.*
 import java.util.UUID
-import org.json.*
 
 fun uuid(code: String) = UUID.fromString("0000$code-0000-1000-8000-00805f9b34fb")
 
@@ -46,8 +44,27 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
     var whenSent = 0L
     var lastData = 0L
 
+    private var writeComplete = false
+    private var response: Int? = null
+    private var stage = "Bluetooth"
+    private val events = ArrayDeque<String>()
+
+    private fun record(message: String) {
+        if (heart) return
+        if (events.size >= 15) events.removeFirst()
+        events.addLast(message)
+    }
+
+    fun diagnostics() = events.joinToString("\n")
+
+    private fun phase(name: String) {
+        stage = name
+        record(name)
+    }
+
     fun connect() {
         if (closed || stopping) return
+        phase("Bluetooth connection")
         try {
             gatt =
                 ride
@@ -56,9 +73,12 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
                     .getRemoteDevice(address)
                     .connectGatt(ride, false, this, BluetoothDevice.TRANSPORT_LE)
             val current = gatt
-            h.postDelayed({ if (current == gatt && !ready) retry() }, 15000)
+            h.postDelayed(
+                { if (current == gatt && !ready) retry("$stage timed out · retrying") },
+                15000,
+            )
         } catch (e: Exception) {
-            retry()
+            retry("Bluetooth failed (${e.javaClass.simpleName})")
         }
     }
 
@@ -77,8 +97,9 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
         gatt = null
     }
 
-    fun retry() {
+    private fun retry(reason: String) {
         if (closed || stopping) return
+        record(reason)
         h.removeCallbacksAndMessages(null)
         runCatching { gatt?.close() }
         gatt = null
@@ -91,7 +112,8 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
             ride.power = 0
             ride.rpm = 0
             ride.paused = true
-            ride.notice = "Trainer disconnected · reconnecting"
+            ride.notice = reason
+            wanted = 0
         }
         h.postDelayed({ connect() }, 3000)
     }
@@ -102,30 +124,45 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
                 try {
                     action()
                 } catch (e: Exception) {
-                    retry()
+                    retry("$stage failed (${e.javaClass.simpleName})")
                 }
         }
     }
 
     override fun onConnectionStateChange(g: BluetoothGatt, status: Int, state: Int) =
-        on(g) { if (state != BluetoothProfile.STATE_CONNECTED || !g.discoverServices()) retry() }
+        on(g) {
+            if (status != 0 || state != BluetoothProfile.STATE_CONNECTED) {
+                retry("Bluetooth disconnected ($status) · retrying")
+                return@on
+            }
+            phase("Service discovery")
+            if (!g.discoverServices()) retry("Service discovery failed · retrying")
+        }
 
-    fun subscribe(g: BluetoothGatt, id: String) {
-        val c = g.getService(uuid(if (heart) "180d" else "1826")).getCharacteristic(uuid(id))
-        val d = c.getDescriptor(uuid("2902"))
+    private fun subscribe(g: BluetoothGatt, id: String) {
+        val service =
+            g.getService(uuid(if (heart) "180d" else "1826"))
+                ?: return retry("FTMS unavailable · check KICKR firmware")
+        val c = service.getCharacteristic(uuid(id)) ?: return retry("Missing Bluetooth channel $id")
+        val d = c.getDescriptor(uuid("2902")) ?: return retry("Missing subscription for $id")
+        phase(if (id == "2ad9") "Control subscription" else "Sensor subscription")
         if (id == "2ad9") cp = c
         d.value =
             if (id == "2ad9") BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
             else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-        if (!g.setCharacteristicNotification(c, true) || !g.writeDescriptor(d)) retry()
+        if (!g.setCharacteristicNotification(c, true) || !g.writeDescriptor(d))
+            retry("$stage failed · retrying")
     }
 
     override fun onServicesDiscovered(g: BluetoothGatt, status: Int) =
-        on(g) { subscribe(g, if (heart) "2a37" else "2ad2") }
+        on(g) {
+            if (status != 0) retry("Service discovery failed ($status) · retrying")
+            else subscribe(g, if (heart) "2a37" else "2ad2")
+        }
 
     override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) =
         on(g) {
-            if (status != 0) retry()
+            if (status != 0) retry("$stage failed ($status) · retrying")
             else if (heart) {
                 ready = true
                 lastData = SystemClock.elapsedRealtime()
@@ -134,6 +171,17 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
 
     fun send(op: Int) {
         val c = cp ?: return
+        phase(
+            when (op) {
+                0 -> "ERG control"
+                4 -> "Resistance"
+                5 -> "Power target"
+                7 -> "Trainer start"
+                else -> "Trainer stop"
+            }
+        )
+        writeComplete = false
+        response = null
         pending = op
         whenSent = SystemClock.elapsedRealtime()
         sent = wanted
@@ -145,58 +193,103 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
                 8 -> byteArrayOf(8, 1)
                 else -> byteArrayOf(op.toByte())
             }
-        if (gatt?.writeCharacteristic(c) != true) retry()
+        if (gatt?.writeCharacteristic(c) != true) retry("$stage write blocked · retrying")
     }
 
     fun tick(w: Int) {
         wanted = w
         val now = SystemClock.elapsedRealtime()
-        if (pending >= 0 && now - whenSent > 5000 || ready && now - lastData > 10000) {
-            retry()
+        if (pending >= 0 && now - whenSent > 5000) {
+            val missing = if (writeComplete) "reply" else "write"
+            retry("$stage $missing timed out · retrying")
+            return
+        }
+        if (ready && now - lastData > 10000 && (heart || !ride.paused)) {
+            retry("No power data for 10s · retrying")
             return
         }
         if (ready && !heart && pending < 0 && last != w) send(if (w == 0) 4 else 5)
     }
 
+    override fun onCharacteristicWrite(
+        g: BluetoothGatt,
+        c: BluetoothGattCharacteristic,
+        status: Int,
+    ) =
+        on(g) {
+            if (c.uuid != uuid("2ad9") || pending < 0) return@on
+            if (status != 0) {
+                retry("$stage write failed ($status) · retrying")
+                return@on
+            }
+            writeComplete = true
+            completeCommand()
+        }
+
     override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
-        val b = c.value.clone()
+        onCharacteristicChanged(g, c, c.value?.clone() ?: return)
+    }
+
+    override fun onCharacteristicChanged(
+        g: BluetoothGatt,
+        c: BluetoothGattCharacteristic,
+        value: ByteArray,
+    ) =
         on(g) {
             if (heart) {
-                ride.hr = if (b.u(0) and 1 == 1) b.word(1) else b.u(1)
+                ride.hr = if (value.u(0) and 1 == 1) value.word(1) else value.u(1)
                 lastData = SystemClock.elapsedRealtime()
             } else if (c.uuid == uuid("2ad2")) {
-                val (rpm, power) = indoor(b)
+                val (rpm, power) = indoor(value)
                 if (rpm != null) ride.rpm = rpm
                 if (power != null) {
                     ride.power = power
                     lastData = SystemClock.elapsedRealtime()
                 }
-            } else if (b.size >= 3 && b.u(0) == 128 && b.u(1) == pending) {
-                val op = pending
-                pending = -1
-                if (stopping) {
-                    if (op != 8) send(8)
-                    return@on
+            } else if (
+                c.uuid == uuid("2ad9") &&
+                    value.size >= 3 &&
+                    value.u(0) == 128 &&
+                    value.u(1) == pending
+            ) {
+                response = value.u(2)
+                completeCommand()
+            }
+        }
+
+    // An FTMS indication can arrive before Android releases the outstanding GATT write.
+    private fun completeCommand() {
+        val result = response ?: return
+        if (!writeComplete || pending < 0) return
+        val op = pending
+        pending = -1
+        record("FTMS $op → $result")
+        if (stopping) {
+            if (op != 8) send(8)
+            return
+        }
+        // Some trainers accept power targets without implementing Start/Resume.
+        if (result != 1 && !(op == 7 && result == 2)) {
+            retry("$stage rejected (FTMS $result) · retrying")
+            return
+        }
+        when (op) {
+            0 -> send(7)
+            7 -> {
+                ready = true
+                lastData = SystemClock.elapsedRealtime()
+                if (ride.paused) {
+                    last = 0
+                    ride.notice = "Reconnected · resume when ready"
+                } else {
+                    ride.notice = ""
+                    tick(wanted)
                 }
-                if (b.u(2) != 1 && op != 7) {
-                    retry()
-                    ride.notice = "ERG command rejected · close other trainer apps"
-                    return@on
-                }
-                when (op) {
-                    0 -> send(7)
-                    7 -> {
-                        ready = true
-                        lastData = SystemClock.elapsedRealtime()
-                        ride.notice = if (ride.paused) "Reconnected · resume when ready" else ""
-                        tick(wanted)
-                    }
-                    4,
-                    5 -> {
-                        last = sent
-                        tick(wanted)
-                    }
-                }
+            }
+            4,
+            5 -> {
+                last = sent
+                tick(wanted)
             }
         }
     }
