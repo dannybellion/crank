@@ -1,5 +1,11 @@
 import Store from '@react-native-async-storage/async-storage';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+  useLayoutEffect,
+} from 'react';
 import {
   Animated,
   GestureResponderEvent,
@@ -341,10 +347,22 @@ function Item({
   );
 }
 
-function WeekHeading({ week }: { week: Week }) {
+function WeekHeading({
+  week,
+  onPosition,
+}: {
+  week: Week;
+  onPosition?: (y: number) => void;
+}) {
   const { days, actual, remaining } = week;
   return (
-    <View style={s.weekHeading}>
+    <View
+      collapsable={false}
+      style={s.weekHeading}
+      onLayout={
+        onPosition ? e => onPosition(e.nativeEvent.layout.y) : undefined
+      }
+    >
       <T size={13} c={muted} b>
         {range(days[0].day, days[6].day)}
       </T>
@@ -475,7 +493,15 @@ function DayRow({
               detail={detail}
               meta={status}
               failed={r.status === 'Failed'}
-              chart={m && <Profile metrics={m} ftp={r.ftp} color={color} />}
+              chart={
+                // Profiles load after the first layout. Keep the same height
+                // so rides above the viewport cannot shift the current week.
+                m ? (
+                  <Profile metrics={m} ftp={r.ftp} color={color} />
+                ) : (
+                  <View style={s.profileSpace} />
+                )
+              }
               onPress={() => recording(r)}
             />
           );
@@ -496,7 +522,7 @@ type AgendaProps = Selection &
     cacheKey: string;
     online: boolean;
   };
-// Only fetch missing power profiles for the displayed fortnight. Keep compact
+// Only fetch missing power profiles near the visible week. Keep compact
 // previews across launches without retaining full recordings in the calendar.
 function useProfiles(
   weeks: Week[],
@@ -571,6 +597,10 @@ export default function Agenda({
   const wide = width >= 920;
   const today = date(),
     first = monday(day);
+  const [center, setCenter] = useState(first);
+  const [cursor, setCursor] = useState(day);
+  const cursorWeek = monday(cursor);
+  const cursorEnd = add(cursorWeek, 6);
   const list = useRef<ScrollView>(null);
   const listKey = day + ':' + revision;
   const drag = useSessionDrag(list, listKey, moveSession);
@@ -583,40 +613,110 @@ export default function Agenda({
       ),
     [plan, rides, pending],
   );
+  // Keep three weeks on either side and reuse the rows still in view.
   const weeks = useMemo(
     () =>
-      [first, add(first, 7)].map(start =>
-        weekOf(index, start, today, plan.ftp),
+      Array.from({ length: 7 }, (_, i) =>
+        weekOf(index, add(center, (i - 3) * 7), today, plan.ftp),
       ),
-    [index, first, today, plan.ftp],
+    [index, center, today, plan.ftp],
   );
-  const profiles = useProfiles(weeks, cacheKey, fetchRide, online);
+  const nearby = useMemo(() => weeks.slice(2, 6), [weeks]);
+  const profiles = useProfiles(nearby, cacheKey, fetchRide, online);
+  const { rows } = drag;
+  useLayoutEffect(() => {
+    const start = weeks[0].days[0].day,
+      end = weeks[6].days[6].day;
+    for (const d of rows.keys()) if (d < start || d > end) rows.delete(d);
+  }, [weeks, rows]);
+
   function jump(d: string, highlightSelection = false) {
     highlightDate(highlightSelection);
     select(d);
+    setCursor(d);
+    setCenter(monday(d));
     expand(false);
     reset(n => n + 1);
   }
   const picker = (
     <MonthPicker
-      key={day + revision}
-      day={day}
+      key={cursor + revision}
+      day={cursor}
       select={d => jump(d, true)}
       index={index}
     />
   );
-  // Keep Monday in view whenever the chosen date already fits on screen.
-  const positioned = useRef('');
+
+  // Position once per explicit jump. Leave the user's position alone on
+  // background sync, preview loading, drag-and-drop and ordinary scrolling.
+  const [positioned, setPositioned] = useState('');
   const [viewport, setViewport] = useState(0);
+  const [heading, setHeading] = useState({ key: '', y: 0 });
   const [focus, setFocus] = useState({ key: '', y: 0, height: 0 });
-  useEffect(() => {
-    if (!viewport || focus.key !== listKey || positioned.current === listKey)
+  useLayoutEffect(() => {
+    if (
+      !viewport ||
+      heading.key !== listKey ||
+      focus.key !== listKey ||
+      positioned === listKey
+    )
       return;
-    positioned.current = listKey;
-    const offset = focus.y + focus.height - viewport;
-    if (offset > 0)
-      list.current?.scrollTo({ y: Math.min(focus.y, offset), animated: false });
-  }, [viewport, focus, listKey]);
+    const y = Math.max(
+      heading.y,
+      Math.min(focus.y, focus.y + focus.height - viewport),
+    );
+    list.current?.scrollTo({ y, animated: false });
+    setPositioned(listKey);
+  }, [viewport, focus, heading, listKey, positioned]);
+
+  // Android may continue a fling using the old scroll coordinates if we
+  // prepend weeks during motion. Wait for the last scroll event and preserve
+  // the offset within the top day even when the new weeks differ in height.
+  const settling = useRef<ReturnType<typeof setTimeout>>(0);
+  const anchor = useRef<{ day: string; delta: number } | null>(null);
+  const scrolling = useRef(false);
+  useLayoutEffect(() => {
+    anchor.current = null;
+    scrolling.current = false;
+    return () => clearTimeout(settling.current);
+  }, [listKey, drag.source, expanded]);
+  function followScroll(offset: number) {
+    clearTimeout(settling.current);
+    if (
+      positioned !== listKey ||
+      drag.source ||
+      pending ||
+      expanded ||
+      anchor.current
+    )
+      return;
+    let top = '',
+      bottom = Infinity;
+    for (const [d, row] of rows) {
+      const end = row.y + row.height;
+      if (end > offset + 1 && end < bottom) {
+        top = d;
+        bottom = end;
+      }
+    }
+    if (!top) return;
+    if (
+      !scrolling.current &&
+      (top < weeks[2].days[0].day || top >= weeks[5].days[0].day)
+    ) {
+      const delta = offset - rows.get(top)!.y;
+      settling.current = setTimeout(() => {
+        anchor.current = { day: top, delta };
+        setCenter(monday(top));
+      }, 120);
+    }
+    if (
+      top < cursorWeek ||
+      top > cursorEnd ||
+      top.slice(0, 7) > cursor.slice(0, 7)
+    )
+      setCursor(top);
+  }
   const main = (
     <View style={css.grow}>
       <View style={s.toolbar}>
@@ -653,13 +753,13 @@ export default function Agenda({
                     lines={1}
                     style={s.monthTitle}
                   >
-                    {month(day)}
+                    {month(cursor)}
                   </T>
                   <ChevronDown size={17} color={muted} />
                 </Pressable>
               )
             }
-            shift={n => jump(add(first, n * 7))}
+            shift={n => jump(add(cursorWeek, n * 7))}
             today={wide ? undefined : () => jump(today)}
           />
         )}
@@ -667,6 +767,20 @@ export default function Agenda({
       <View style={css.grow} {...drag.surfaceProps}>
         <ScrollView
           {...drag.scrollProps}
+          style={positioned !== listKey && s.measuring}
+          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+          onScrollBeginDrag={() => {
+            clearTimeout(settling.current);
+            scrolling.current = true;
+          }}
+          onScrollEndDrag={e => {
+            scrolling.current = false;
+            followScroll(e.nativeEvent.contentOffset.y);
+          }}
+          onScroll={e => {
+            drag.scrollProps.onScroll(e);
+            followScroll(e.nativeEvent.contentOffset.y);
+          }}
           ref={list}
           key={listKey}
           onLayout={e => setViewport(e.nativeEvent.layout.height)}
@@ -682,15 +796,28 @@ export default function Agenda({
         >
           {weeks.map(week => (
             <React.Fragment key={week.days[0].day}>
-              <WeekHeading week={week} />
+              <WeekHeading
+                week={week}
+                onPosition={
+                  week.days[0].day === first && positioned !== listKey
+                    ? y => setHeading({ key: listKey, y })
+                    : undefined
+                }
+              />
               {week.days.map(data => (
                 <View
                   key={data.day}
+                  collapsable={false}
                   style={drag.target === data.day && s.destination}
                   onLayout={e => {
                     const { y, height: rowHeight } = e.nativeEvent.layout;
                     drag.rows.set(data.day, { y, height: rowHeight });
-                    if (day === data.day)
+                    if (anchor.current?.day === data.day) {
+                      const offset = y + anchor.current.delta;
+                      anchor.current = null;
+                      list.current?.scrollTo({ y: offset, animated: false });
+                    }
+                    if (day === data.day && positioned !== listKey)
                       setFocus({ key: listKey, y, height: rowHeight });
                   }}
                 >
@@ -707,17 +834,6 @@ export default function Agenda({
               ))}
             </React.Fragment>
           ))}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Show following weeks"
-            style={s.next}
-            onPress={() => jump(add(first, 14))}
-          >
-            <T b c={blue}>
-              Following weeks
-            </T>
-            <ChevronRight size={17} color={blue} />
-          </Pressable>
         </ScrollView>
         {drag.source && (
           <Animated.View
@@ -855,5 +971,6 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  next: { ...css.row, justifyContent: 'center', minHeight: 60 },
+  profileSpace: { height: 42 },
+  measuring: { opacity: 0 },
 });

@@ -5,7 +5,7 @@ import {
   ReactTestRenderer,
   ReactTestInstance,
 } from 'react-test-renderer';
-import { NativeModules, Text } from 'react-native';
+import { NativeModules, Text, ScrollView, View } from 'react-native';
 import Store from '@react-native-async-storage/async-storage';
 import App from '../App';
 import { initial } from '../training';
@@ -487,11 +487,97 @@ it('opens a planned workout and a recorded ride straight from the same calendar 
   expect(texts()).toContain('Plan a ride');
   expect(texts()).toContain(pretty(now));
 });
+it('opens at Monday and keeps scrolling into history without growing the mounted list', async () => {
+  const { parse, pretty, add } = require('../calendar');
+  const monday = '2026-12-21';
+  jest.setSystemTime(parse(monday));
+  await Store.setItem(
+    prefix + 'cache',
+    JSON.stringify({
+      rider: 'tester',
+      version: 3,
+      connected: false,
+      plan: initial,
+      rides: [
+        {
+          id: 'sun',
+          name: 'Sunday spin',
+          started: +parse('2026-12-20'),
+          seconds: 3600,
+          status: 'Synced',
+        },
+      ],
+    }),
+  );
+  await reopen();
+  const list = () => app.root.findByType(ScrollView);
+  const initialScroll = jest.fn();
+  list().instance.scrollTo = initialScroll;
+  const layout = (y: number, height: number) => ({
+    nativeEvent: { layout: { y, height } },
+  });
+  const rows = () =>
+    app.root
+      .findAllByType(View)
+      .filter(v => v.props.collapsable === false && v.props.onLayout);
+  const heading = rows().find(v =>
+    v.findAllByType(Text).some(t => t.props.children === '21–27 Dec'),
+  )!;
+  const dateRows = () =>
+    rows().filter(
+      v =>
+        v.findAll(n => n.props.accessibilityLabel?.startsWith('Plan for '))
+          .length,
+    );
+  expect(dateRows()).toHaveLength(49);
+  expect(texts()).toContain('Sunday spin');
+  const measureDays = () =>
+    dateRows().forEach((v, i) =>
+      v.props.onLayout(layout(Math.floor(i / 7) * 560 + 40 + (i % 7) * 74, 74)),
+    );
+  act(() => {
+    list().props.onLayout(layout(0, 600));
+    heading.props.onLayout(layout(1680, 40));
+    measureDays();
+  });
+  expect(initialScroll).toHaveBeenCalledWith({ y: 1680, animated: false });
+  const scroll = (y: number) =>
+    act(() => list().props.onScroll({ nativeEvent: { contentOffset: { y } } }));
+  scroll(1520);
+  expect(initialScroll).toHaveBeenCalledTimes(1);
+  scroll(910);
+  expect(button('Plan for ' + pretty(add(monday, -35)))).toBeUndefined();
+  const settle = () =>
+    act(() => {
+      jest.advanceTimersByTime(150);
+    });
+  settle();
+  expect(button('Plan for ' + pretty(add(monday, -35)))).toBeDefined();
+  expect(button('Plan for ' + pretty(add(monday, 21)))).toBeUndefined();
+  expect(dateRows()).toHaveLength(49);
+  expect(initialScroll).toHaveBeenCalledTimes(1);
+  // After the native list anchors the same rows, scroll back through
+  // the original week and on into January.
+  act(measureDays);
+  expect(initialScroll).toHaveBeenLastCalledWith({ y: 2030, animated: false });
+  scroll(2810);
+  settle();
+  act(measureDays);
+  expect(initialScroll).toHaveBeenLastCalledWith({ y: 1690, animated: false });
+  scroll(2810);
+  settle();
+  expect(button('Plan for ' + pretty(add(monday, 35)))).toBeDefined();
+  expect(texts()).toContain('January 2027');
+  expect(initialScroll).toHaveBeenCalledTimes(3);
+  await press(button('Today')!);
+  expect(button('Plan for ' + pretty(add(monday, 21)))).toBeDefined();
+});
 it('supports jumping by week and month and returning to today', async () => {
   const { date, add, pretty, monday } = require('../calendar');
   const today = date();
   await press(button('Next week')!);
-  expect(button('Plan for ' + pretty(today))).toBeUndefined();
+  expect(button('Plan for ' + pretty(today))).toBeDefined();
+  expect(button('Plan for ' + pretty(add(monday(today), 28)))).toBeDefined();
   expect(button('Plan for ' + pretty(add(monday(today), 7)))).toBeDefined();
   await press(button('Show month')!);
   await press(button('Next month')!);

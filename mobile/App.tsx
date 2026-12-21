@@ -650,6 +650,7 @@ function Home({
   const { width } = useWindowDimensions(),
     wide = width > 700;
   const [library, browse] = useState<LibraryFilter>({ query: '' });
+  const [agendaKey, resetAgenda] = useState(0);
   const [tab, setTab] = useState(0),
     [day, setDay] = useState(date());
   const [plan, setPlan] = useState<Plan>(initial),
@@ -1383,6 +1384,7 @@ function Home({
   } else if (tab === 0)
     body = (
       <Agenda
+        key={agendaKey}
         day={day}
         select={setDay}
         plan={plan}
@@ -1635,7 +1637,10 @@ function Home({
           <Pressable
             key={i}
             onPress={() => {
-              if (i === 0 && tab === 0 && !header) setDay(date());
+              if (i === 0 && tab === 0 && !header) {
+                setDay(date());
+                resetAgenda(n => n + 1);
+              }
               if (i === 1) browse({ query: '' });
               home(i);
             }}
