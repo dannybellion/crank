@@ -8,6 +8,7 @@ import {
 import { NativeModules, Text, ScrollView, View } from 'react-native';
 import Store from '@react-native-async-storage/async-storage';
 import App from '../App';
+import Agenda from '../Agenda';
 import { initial } from '../training';
 const prefix = 'crank:https://crank.test:tester:';
 const originalFetch = globalThis.fetch;
@@ -694,4 +695,53 @@ it('drills into an intensity and clears a search without losing the group', asyn
   expect(texts()).not.toContain('STEADY MILES');
   await press(button('Clear search')!);
   expect(button('Endurance')).toBeDefined();
+});
+
+it('persists consecutive drag moves with the latest version without reloading the whole agenda', async () => {
+  const { date, add } = require('../calendar');
+  const today = date();
+  const original = {
+    plan: {
+      ...initial,
+      sessions: [{ id: 'ride', date: today, workout: initial.workouts[0] }],
+    },
+    rider: 'tester',
+    version: 5,
+    rides: [],
+    connected: false,
+  };
+  await Store.setItem(prefix + 'cache', JSON.stringify(original));
+  await reopen();
+  const requests: any[] = [];
+  globalThis.fetch = jest.fn(async (url, options) => {
+    requests.push([url, JSON.parse(options.body)]);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ version: 5 + requests.length }),
+    };
+  }) as any;
+  for (let i = 1; i <= 2; i++) {
+    const day = add(today, i);
+    await act(async () => {
+      await app.root.findByType(Agenda).props.moveSession('ride', day);
+    });
+    expect(requests).toHaveLength(i);
+    expect(requests[i - 1]).toEqual([
+      expect.stringMatching(/\/plan$/),
+      {
+        version: i + 4,
+        changes: [{ action: 'move', session: 'ride', date: day }],
+      },
+    ]);
+    const saved = JSON.parse((await Store.getItem(prefix + 'cache'))!);
+    expect(saved).toEqual({
+      ...original,
+      version: 5 + i,
+      plan: {
+        ...original.plan,
+        sessions: [{ ...original.plan.sessions[0], date: day }],
+      },
+    });
+  }
 });

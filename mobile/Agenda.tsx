@@ -5,6 +5,7 @@ import React, {
   useMemo,
   useRef,
   useLayoutEffect,
+  useSyncExternalStore,
 } from 'react';
 import {
   Animated,
@@ -43,7 +44,7 @@ import {
   danger,
 } from './Edition';
 import Chart from './Chart';
-import { useSessionDrag } from './useSessionDrag';
+import { previewHeight, useSessionDrag } from './useSessionDrag';
 import { Plan, Session } from './training';
 import {
   add,
@@ -281,7 +282,6 @@ function Item({
   meta,
   failed = false,
   onHold,
-  lifted,
 }: {
   name: string;
   state: 'Planned' | 'Completed' | 'Simulation' | 'Not ridden';
@@ -291,7 +291,6 @@ function Item({
   meta?: string;
   failed?: boolean;
   onHold?: (event: GestureResponderEvent) => void;
-  lifted?: boolean;
 }) {
   const note =
     state === 'Not ridden'
@@ -307,11 +306,10 @@ function Item({
         .join(' · ')}
       onPress={onPress}
       accessibilityHint={onHold ? 'Hold and drag to another day' : undefined}
-      delayLongPress={300}
+      delayLongPress={240}
       onLongPress={onHold}
       style={({ pressed }) => [
         s.card,
-        lifted && s.lifted,
         state === 'Completed' && s.completed,
         pressed && s.pressed,
       ]}
@@ -386,6 +384,107 @@ function WeekHeading({
     </View>
   );
 }
+type PreviewStore = ReturnType<typeof useSessionDrag>['preview'];
+function Lift({
+  preview,
+  id,
+  children,
+}: {
+  preview: PreviewStore;
+  id: string;
+  children: React.ReactNode;
+}) {
+  const lifted = useSyncExternalStore(
+    preview.subscribe,
+    () => preview.get()?.source.id === id,
+  );
+  return <View style={lifted && s.lifted}>{children}</View>;
+}
+function DayFrame({
+  preview,
+  day,
+  children,
+  onLayout,
+}: {
+  preview: PreviewStore;
+  day: string;
+  children: React.ReactNode;
+  onLayout: React.ComponentProps<typeof View>['onLayout'];
+}) {
+  const highlighted = useSyncExternalStore(
+    preview.subscribe,
+    () => preview.get()?.target === day,
+  );
+  return (
+    <View
+      collapsable={false}
+      style={highlighted && s.destination}
+      onLayout={onLayout}
+    >
+      {children}
+    </View>
+  );
+}
+function DragLayer({
+  preview,
+  top,
+}: {
+  preview: PreviewStore;
+  top: Animated.Value;
+}) {
+  const drag = useSyncExternalStore(preview.subscribe, preview.get);
+  if (!drag) return null;
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[s.floating, { transform: [{ translateY: top }] }]}
+    >
+      <T b size={16} lines={1}>
+        {drag.source.workout.name}
+      </T>
+      <T c={blue} size={13} lines={1}>
+        {drag.target ? pretty(drag.target) : 'Drag to another day'}
+      </T>
+    </Animated.View>
+  );
+}
+// Empty dates make up most of the seven-week window. A move should
+// only update the date buttons whose appearance actually changed.
+const DayButton = React.memo(function DayButton({
+  day,
+  planOn,
+  isToday,
+  empty,
+  tint,
+}: {
+  day: string;
+  planOn: Actions['planOn'];
+  isToday: boolean;
+  empty: boolean;
+  tint: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={'Plan for ' + pretty(day)}
+      onPress={() => planOn(day)}
+      style={({ pressed }) => [
+        empty ? s.emptyDay : s.rail,
+        pressed && s.pressed,
+      ]}
+    >
+      <View style={s.stamp}>
+        <T c={tint} size={10} b fixed style={s.weekday}>
+          {weekday(day).slice(0, 3).toUpperCase()}
+        </T>
+        <T display fixed c={tint} size={29} style={s.numeral}>
+          {numeral(day)}
+        </T>
+        {isToday && <View style={s.todayMark} />}
+      </View>
+    </Pressable>
+  );
+});
 type DayRowProps = Actions & {
   drag: ReturnType<typeof useSessionDrag>;
   data: Week['days'][number];
@@ -411,25 +510,13 @@ function DayRow({
     empty = !rides.length && !planned.length;
   const tint = empty ? muted : isToday || selected ? blue : white;
   const dateButton = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={'Plan for ' + pretty(day)}
-      onPress={() => planOn(day)}
-      style={({ pressed }) => [
-        empty ? s.emptyDay : s.rail,
-        pressed && s.pressed,
-      ]}
-    >
-      <View style={s.stamp}>
-        <T c={tint} size={10} b fixed style={s.weekday}>
-          {weekday(day).slice(0, 3).toUpperCase()}
-        </T>
-        <T display fixed c={tint} size={29} style={s.numeral}>
-          {numeral(day)}
-        </T>
-        {isToday && <View style={s.todayMark} />}
-      </View>
-    </Pressable>
+    <DayButton
+      day={day}
+      planOn={planOn}
+      isToday={isToday}
+      empty={empty}
+      tint={tint}
+    />
   );
   if (empty) return dateButton;
   return (
@@ -439,33 +526,33 @@ function DayRow({
         {planned.map(({ session, seconds, tss, intensity }) => {
           const w = session.workout;
           return (
-            <Item
-              key={session.id}
-              name={w.name}
-              state={past ? 'Not ridden' : 'Planned'}
-              detail={
-                duration(seconds) +
-                '  ·  ' +
-                tss +
-                ' TSS  ·  ' +
-                intensity.toFixed(2) +
-                ' IF'
-              }
-              chart={
-                <Chart
-                  mini
-                  height={42}
-                  f={ftp}
-                  w={w}
-                  accent={past ? muted : blue}
-                />
-              }
-              lifted={drag.source?.id === session.id}
-              onHold={drag.pending ? undefined : e => drag.begin(session, e)}
-              onPress={() => {
-                if (!drag.held.current && !drag.pending) workout(session);
-              }}
-            />
+            <Lift key={session.id} id={session.id} preview={drag.preview}>
+              <Item
+                name={w.name}
+                state={past ? 'Not ridden' : 'Planned'}
+                detail={
+                  duration(seconds) +
+                  '  ·  ' +
+                  tss +
+                  ' TSS  ·  ' +
+                  intensity.toFixed(2) +
+                  ' IF'
+                }
+                chart={
+                  <Chart
+                    mini
+                    height={42}
+                    f={ftp}
+                    w={w}
+                    accent={past ? muted : blue}
+                  />
+                }
+                onHold={drag.pending ? undefined : e => drag.begin(session, e)}
+                onPress={() => {
+                  if (!drag.held.current && !drag.pending) workout(session);
+                }}
+              />
+            </Lift>
           );
         })}
         {rides.map(r => {
@@ -525,7 +612,7 @@ type AgendaProps = Selection &
 // Only fetch missing power profiles near the visible week. Keep compact
 // previews across launches without retaining full recordings in the calendar.
 function useProfiles(
-  weeks: Week[],
+  visible: Recording[],
   cacheKey: string,
   fetchRide: AgendaProps['fetchRide'],
   online: boolean,
@@ -538,7 +625,6 @@ function useProfiles(
       const cache = new Map<string, Metrics>(
         entries ? JSON.parse(entries) : [],
       );
-      const visible = weeks.flatMap(w => w.days.flatMap(d => d.rides));
       for (const r of visible)
         if (r.samples?.length) cache.set(r.id, rideMetrics(r.samples, r.ftp));
       if (cancelled) return;
@@ -565,7 +651,7 @@ function useProfiles(
     return () => {
       cancelled = true;
     };
-  }, [weeks, cacheKey, fetchRide, online]);
+  }, [visible, cacheKey, fetchRide, online]);
   return profiles;
 }
 
@@ -621,7 +707,14 @@ export default function Agenda({
       ),
     [index, center, today, plan.ftp],
   );
-  const nearby = useMemo(() => weeks.slice(2, 6), [weeks]);
+  const nearby = useMemo(() => {
+    const from = add(center, -7),
+      until = add(center, 21);
+    return rides.filter(ride => {
+      const d = date(new Date(ride.started));
+      return d >= from && d < until;
+    });
+  }, [center, rides]);
   const profiles = useProfiles(nearby, cacheKey, fetchRide, online);
   const { rows } = drag;
   useLayoutEffect(() => {
@@ -679,7 +772,7 @@ export default function Agenda({
     anchor.current = null;
     scrolling.current = false;
     return () => clearTimeout(settling.current);
-  }, [listKey, drag.source, expanded]);
+  }, [listKey, expanded]);
   function followScroll(offset: number) {
     clearTimeout(settling.current);
     if (
@@ -706,6 +799,7 @@ export default function Agenda({
     ) {
       const delta = offset - rows.get(top)!.y;
       settling.current = setTimeout(() => {
+        if (drag.source) return;
         anchor.current = { day: top, delta };
         setCenter(monday(top));
       }, 120);
@@ -786,7 +880,7 @@ export default function Agenda({
           onLayout={e => setViewport(e.nativeEvent.layout.height)}
           refreshControl={
             <RefreshControl
-              enabled={!drag.source && !pending}
+              enabled={!pending}
               refreshing={busy && !pending}
               onRefresh={refresh}
               tintColor={blue}
@@ -805,10 +899,10 @@ export default function Agenda({
                 }
               />
               {week.days.map(data => (
-                <View
+                <DayFrame
                   key={data.day}
-                  collapsable={false}
-                  style={drag.target === data.day && s.destination}
+                  day={data.day}
+                  preview={drag.preview}
                   onLayout={e => {
                     const { y, height: rowHeight } = e.nativeEvent.layout;
                     drag.rows.set(data.day, { y, height: rowHeight });
@@ -830,26 +924,12 @@ export default function Agenda({
                     today={today}
                     selected={day === data.day && (day !== first || highlight)}
                   />
-                </View>
+                </DayFrame>
               ))}
             </React.Fragment>
           ))}
         </ScrollView>
-        {drag.source && (
-          <Animated.View
-            pointerEvents="none"
-            style={[s.floating, { transform: [{ translateY: drag.top }] }]}
-          >
-            <T b size={17} lines={1}>
-              {drag.source.workout.name}
-            </T>
-            <T c={blue} size={13} lines={1}>
-              {drag.target
-                ? 'Move to ' + pretty(drag.target)
-                : 'Drag to another day'}
-            </T>
-          </Animated.View>
-        )}
+        <DragLayer preview={drag.preview} top={drag.top} />
       </View>
     </View>
   );
@@ -943,19 +1023,19 @@ const s = StyleSheet.create({
     borderColor: edge,
   },
   lifted: { opacity: 0.32 },
-  destination: { backgroundColor: '#92baff24', borderRadius: 12 },
+  destination: { backgroundColor: '#92baff42', borderRadius: 12 },
   floating: {
     position: 'absolute',
     top: 0,
     left: 75,
     right: 20,
     backgroundColor: raised,
-    elevation: 9,
+    elevation: 4,
     borderWidth: 1,
     borderColor: blue,
     borderRadius: 14,
     paddingHorizontal: 14,
-    height: 70,
+    height: previewHeight,
     justifyContent: 'center',
     gap: 3,
   },

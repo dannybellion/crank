@@ -33,6 +33,13 @@ class RideModule(val ctx: ReactApplicationContext) : ReactContextBaseJavaModule(
     var scan: ScanCallback? = null
 
     @ReactMethod
+    fun dragHaptic() {
+        handler.post {
+            ctx.currentActivity?.window?.decorView?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
+    }
+
+    @ReactMethod
     fun call(op: String, data: String, p: Promise) {
         handler.post {
             try {

@@ -860,12 +860,34 @@ function Home({
       ],
     );
   }
+  const planOn = useCallback((d: string) => {
+    setDay(d);
+    setPage('plan');
+  }, []);
   async function change(c: any, returnHome = true) {
     try {
       const saved = await request('plan', { version, changes: [c] });
       if (c.action === 'move') {
         setVersion(saved.version);
         setPlan(current => withSessionDate(current, c.session, c.date));
+        // A drag only changes one date. Avoid reloading every workout and
+        // profile before the rider can pick up the next card.
+        if (!returnHome) {
+          try {
+            const cached = await Store.getItem(cacheKey);
+            const snapshot = cached && JSON.parse(cached);
+            if (snapshot?.version === version) {
+              snapshot.plan = withSessionDate(snapshot.plan, c.session, c.date);
+              snapshot.version = saved.version;
+              await Store.setItem(cacheKey, JSON.stringify(snapshot));
+            } else {
+              await refresh();
+            }
+          } catch {
+            await refresh();
+          }
+          return;
+        }
       }
       await refresh();
       if (returnHome) home(0);
@@ -1397,10 +1419,7 @@ function Home({
         moveSession={(id, destination) =>
           change({ action: 'move', session: id, date: destination }, false)
         }
-        planOn={d => {
-          setDay(d);
-          setPage('plan');
-        }}
+        planOn={planOn}
         workout={s => {
           setDay(s.date);
           open(s.workout, s);

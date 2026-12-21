@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   Animated,
   AppState,
   GestureResponderEvent,
+  NativeModules,
   ScrollView,
   View,
 } from 'react-native';
@@ -10,6 +11,7 @@ import { Session } from './training';
 
 type Row = { y: number; height: number };
 type Finger = { x: number; y: number };
+type Frame = { x: number; y: number; width: number; height: number };
 type Drag = {
   session: Session;
   start: Finger;
@@ -17,7 +19,8 @@ type Drag = {
   moved: boolean;
   target?: string;
 };
-type Frame = { x: number; y: number; width: number; height: number };
+type Preview = { source: Session; target?: string };
+export const previewHeight = 64;
 
 function dropDay(
   rows: Map<string, Row>,
@@ -38,6 +41,26 @@ function dropDay(
   }
 }
 
+// Only the floating card, its source and the two affected rows subscribe.
+// Finger movement updates the transform without rendering the agenda.
+function previewStore() {
+  let snapshot: Preview | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => snapshot,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    set: (next?: Preview) => {
+      snapshot = next;
+      listeners.forEach(fn => fn());
+    },
+  };
+}
+
 const finger = (e: GestureResponderEvent) => ({
   x: e.nativeEvent.pageX,
   y: e.nativeEvent.pageY,
@@ -49,32 +72,36 @@ export function useSessionDrag(
 ) {
   const surface = useRef<View>(null);
   const frame = useRef<Frame>({ x: 0, y: 0, width: 0, height: 0 });
-  const rows = useRef(new Map<string, Row>()).current;
-  useLayoutEffect(() => {
-    rows.clear();
-  }, [key, rows]);
+  const [rows] = useState(() => new Map<string, Row>());
   const offset = useRef(0),
     contentHeight = useRef(0);
   const active = useRef<Drag | null>(null),
     held = useRef(false);
-  const [source, setSource] = useState<Session>();
-  const [target, setTarget] = useState<string>();
   const [pending, setPending] = useState<{ id: string; date: string }>();
   const [top] = useState(() => new Animated.Value(0));
+  const [preview] = useState(previewStore);
+  const animation = useRef<number | null>(null);
 
-  function cancel() {
+  const cancel = useCallback(() => {
+    if (!active.current) return;
     active.current = null;
-    setSource(undefined);
-    setTarget(undefined);
-  }
-  useEffect(() => {
+    list.current?.getNativeScrollRef()?.setNativeProps({ scrollEnabled: true });
+    if (animation.current !== null) cancelAnimationFrame(animation.current);
+    animation.current = null;
+    preview.set();
+  }, [list, preview]);
+
+  useLayoutEffect(() => {
+    rows.clear();
     offset.current = 0;
-    cancel();
     const sub = AppState.addEventListener('change', state => {
       if (state !== 'active') cancel();
     });
-    return () => sub.remove();
-  }, [key]);
+    return () => {
+      sub.remove();
+      cancel();
+    };
+  }, [key, cancel, rows]);
 
   function start(e: GestureResponderEvent) {
     if (e.nativeEvent.touches.length !== 1) {
@@ -86,6 +113,18 @@ export function useSessionDrag(
       frame.current = { x, y, width, height };
     });
   }
+
+  function position(point: Finger) {
+    top.setValue(
+      Math.max(
+        0,
+        Math.min(
+          frame.current.height - previewHeight,
+          point.y - frame.current.y - previewHeight / 2,
+        ),
+      ),
+    );
+  }
   function begin(session: Session, e: GestureResponderEvent) {
     if (
       pending ||
@@ -95,28 +134,28 @@ export function useSessionDrag(
     )
       return;
     const point = finger(e);
+    list.current
+      ?.getNativeScrollRef()
+      ?.setNativeProps({ scrollEnabled: false });
     held.current = true;
     active.current = { session, point, start: point, moved: false };
-    top.setValue(Math.max(0, point.y - frame.current.y - 90));
-    setSource(session);
+    position(point);
+    preview.set({ source: session });
+    NativeModules.Ride?.dragHaptic?.();
+    autoScroll();
   }
   function track(point: Finger) {
     const drag = active.current;
     if (!drag) return;
     drag.point = point;
-    if (!drag.moved && Math.abs(point.y - drag.start.y) < 6) return;
+    if (!drag.moved && Math.abs(point.y - drag.start.y) < 5) return;
     drag.moved = true;
-    top.setValue(
-      Math.max(
-        0,
-        Math.min(frame.current.height - 72, point.y - frame.current.y - 90),
-      ),
-    );
+    position(point);
     const day = dropDay(rows, offset.current, frame.current, point);
     const next = day === drag.session.date ? undefined : day;
     if (next !== drag.target) {
       drag.target = next;
-      setTarget(next);
+      preview.set({ source: drag.session, target: next });
     }
   }
   function end(e: GestureResponderEvent) {
@@ -131,42 +170,68 @@ export function useSessionDrag(
     move(id, date).finally(() => setPending(undefined));
   }
 
-  // Scroll even while the finger is stationary. Use the observed scroll
-  // position for hit testing so a delayed native scroll can't shift a drop.
-  useEffect(() => {
-    if (!source) return;
-    const timer = setInterval(() => {
+  // A brief dwell allows a quick drop on a partially visible day. Ramp
+  // speed with distance into the edge and integrate per display frame.
+  function autoScroll() {
+    let entered = 0,
+      previous = 0,
+      direction = 0,
+      desired = offset.current;
+    function tick(now: number) {
       const drag = active.current;
-      if (!drag?.moved) return;
-      const { x, y, height, width } = frame.current;
+      if (!drag) return;
+      animation.current = requestAnimationFrame(tick);
+      const { x, y, width, height } = frame.current;
       const at = drag.point.y - y;
-      if (
-        drag.point.x < x ||
-        drag.point.x >= x + width ||
-        at < 0 ||
-        at >= height
-      )
-        return;
-      const delta = at < 56 ? -7 : at > height - 56 ? 7 : 0;
-      if (!delta) return;
+      const outside =
+        drag.point.x < x || drag.point.x >= x + width || at < 0 || at >= height;
+      const edge = Math.min(52, height / 5);
+      const dir =
+        !drag.moved || outside
+          ? 0
+          : at < edge
+          ? -1
+          : at > height - edge
+          ? 1
+          : 0;
+      if (dir !== direction) {
+        entered = now;
+        desired = offset.current;
+        direction = dir;
+      }
+      const dt = Math.min(32, now - previous);
+      previous = now;
+      if (!dir || now - entered < 180) return;
+      const depth = 1 - Math.min(at, height - at) / edge;
+      const speed =
+        (60 + 440 * depth * depth) * Math.min(1, (now - entered - 180) / 180);
       const next = Math.max(
         0,
-        Math.min(contentHeight.current - height, offset.current + delta),
+        Math.min(
+          contentHeight.current - height,
+          desired + (dir * speed * dt) / 1000,
+        ),
       );
-      if (next !== offset.current)
+      if (next !== desired)
         list.current?.scrollTo({ y: next, animated: false });
-    }, 20);
-    return () => clearInterval(timer);
-  }, [source, list]);
+      desired = next;
+    }
+    animation.current = requestAnimationFrame(tick);
+  }
 
   return {
     rows,
-    source,
-    target,
+    preview,
     top,
     held,
     pending,
     begin,
+    get source() {
+      return preview.get()?.source;
+    },
+    get target() {
+      return preview.get()?.target;
+    },
     surfaceProps: {
       ref: surface,
       collapsable: false,
@@ -178,7 +243,6 @@ export function useSessionDrag(
       onTouchCancel: cancel,
     },
     scrollProps: {
-      scrollEnabled: !source,
       scrollEventThrottle: 16,
       removeClippedSubviews: false,
       onContentSizeChange: (_: number, h: number) => {

@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
-import { GestureResponderEvent, View } from 'react-native';
-import { useSessionDrag } from '../useSessionDrag';
+import { GestureResponderEvent, ScrollView, View } from 'react-native';
+import { previewHeight, useSessionDrag } from '../useSessionDrag';
 import { initial } from '../training';
 
 const session = {
@@ -14,12 +14,23 @@ const point = (pageY: number, pageX = 50) =>
 let drag: ReturnType<typeof useSessionDrag>;
 let tree: ReactTestRenderer;
 const move = jest.fn(async (_id: string, _date: string) => {});
+const scrollTo = jest.fn(),
+  setNativeProps = jest.fn();
+const list = {
+  current: {
+    scrollTo,
+    getNativeScrollRef: () => ({ setNativeProps }),
+  } as unknown as ScrollView,
+};
+const rendered = jest.fn();
 function Fixture() {
-  drag = useSessionDrag(React.useRef(null), 'week', move);
+  rendered();
+  drag = useSessionDrag(list, 'week', move);
   return <View {...drag.surfaceProps} />;
 }
 beforeEach(() => {
-  move.mockClear();
+  jest.useFakeTimers();
+  jest.clearAllMocks();
   act(() => {
     tree = create(<Fixture />);
   });
@@ -36,7 +47,10 @@ beforeEach(() => {
   });
   expect(drag.source).toBe(session);
 });
-afterEach(() => act(() => tree.unmount()));
+afterEach(() => {
+  act(() => tree.unmount());
+  jest.useRealTimers();
+});
 
 it('moves one session using the day under the finger after scrolling', async () => {
   act(() => drag.surfaceProps.onTouchMove(point(260)));
@@ -71,4 +85,46 @@ it('discards a cancelled gesture', () => {
     drag.surfaceProps.onTouchEnd(point(260));
   });
   expect(move).not.toHaveBeenCalled();
+});
+
+it.each([254, 285, 316])(
+  'places the card over the intended day when the finger is at y=%i',
+  async y => {
+    act(() => drag.surfaceProps.onTouchMove(point(y)));
+    expect(drag.target).toBe('2026-12-20');
+    const visibleCenter =
+      100 + Number(JSON.stringify(drag.top)) + previewHeight / 2;
+    expect(visibleCenter).toBeGreaterThanOrEqual(250);
+    expect(visibleCenter).toBeLessThan(320);
+    await act(async () => drag.surfaceProps.onTouchEnd(point(y)));
+    expect(move).toHaveBeenCalledWith(session.id, '2026-12-20');
+  },
+);
+
+it('locks scrolling on pickup and keeps moves out of the main calendar render', () => {
+  expect(setNativeProps).toHaveBeenCalledWith({ scrollEnabled: false });
+  const count = rendered.mock.calls.length;
+  for (let y = 150; y < 450; y += 3)
+    act(() => drag.surfaceProps.onTouchMove(point(y)));
+  expect(rendered).toHaveBeenCalledTimes(count);
+  act(() => drag.surfaceProps.onTouchCancel());
+  expect(setNativeProps).toHaveBeenLastCalledWith({ scrollEnabled: true });
+});
+it('waits before auto-scrolling at an edge and stops immediately on cancel', () => {
+  drag.scrollProps.onContentSizeChange(300, 2000);
+  act(() => {
+    drag.surfaceProps.onTouchMove(point(490));
+    jest.advanceTimersByTime(160);
+  });
+  expect(scrollTo).not.toHaveBeenCalled();
+  act(() => {
+    jest.advanceTimersByTime(260);
+  });
+  expect(scrollTo).toHaveBeenCalled();
+  const count = scrollTo.mock.calls.length;
+  act(() => {
+    drag.surfaceProps.onTouchCancel();
+    jest.advanceTimersByTime(300);
+  });
+  expect(scrollTo).toHaveBeenCalledTimes(count);
 });
