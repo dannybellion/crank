@@ -9,6 +9,8 @@ import { NativeModules, Text, ScrollView, View } from 'react-native';
 import Store from '@react-native-async-storage/async-storage';
 import App from '../App';
 import Agenda from '../Agenda';
+import { heart } from '../Palette';
+import RideAnalysis from '../RideAnalysis';
 import { initial } from '../training';
 const prefix = 'crank:https://crank.test:tester:';
 const originalFetch = globalThis.fetch;
@@ -48,6 +50,7 @@ jest.mock('react-native-svg', () => ({
   Polyline: 'Polyline',
   Defs: 'Defs',
   Rect: 'Rect',
+  Circle: 'Circle',
   Stop: 'Stop',
   LinearGradient: 'LinearGradient',
   Line: 'Line',
@@ -242,6 +245,7 @@ it('keeps the warm-up and reaches the cursor after 31:51 and 50:00, including a 
     return JSON.stringify({
       ...ride,
       trace: values.slice(traceFrom, ride.elapsed),
+      heartTrace: values.slice(traceFrom, ride.elapsed).map(v => (v ? 140 : 0)),
     });
   });
   async function plot() {
@@ -258,6 +262,10 @@ it('keeps the warm-up and reaches the cursor after 31:51 and 50:00, including a 
   Object.assign(ride, { at: 1671, elapsed: 1911 });
   const middle = await plot();
   expect(middle[0]).toEqual(first[0]);
+  const hr = app.root.findByProps({ stroke: heart }).props.d;
+  expect(hr.startsWith('M0.00 ')).toBe(true);
+  expect(hr.split('M')).toHaveLength(3);
+  expect(hr).toContain('L382.00 ');
   expect(middle[middle.length - 1][0]).toBeCloseTo(382.2);
   Object.assign(ride, { index: 3, at: 60, elapsed: 3000 });
   const end = await plot();
@@ -743,5 +751,126 @@ it('persists consecutive drag moves with the latest version without reloading th
         sessions: [{ ...original.plan.sessions[0], date: day }],
       },
     });
+  }
+});
+
+it('replaces sensors from the player without starting or finishing a second ride', async () => {
+  await scan();
+  await press(button('Use as trainer')!);
+  const ride = {
+    active: true,
+    index: 0,
+    at: 1,
+    elapsed: 1,
+    steps: [{ seconds: 100, ftp: 60 }],
+    name: 'Endurance',
+    ftp: 250,
+    trainerReady: true,
+    sim: false,
+    trace: [150],
+    heartTrace: [110],
+    power: 150,
+    percent: 100,
+    target: 150,
+  };
+  const strap = { id: 'hr', name: 'Chest strap' };
+  const bridge = jest.fn(async (op: string) =>
+    JSON.stringify(
+      op === 'state' ? ride : op === 'devices' ? [trainer, strap] : {},
+    ),
+  );
+  NativeModules.Ride.call = bridge;
+  await act(async () => {
+    jest.advanceTimersByTime(1200);
+  });
+  await press(button('Bluetooth devices')!);
+  expect(texts()).toContain('Connected');
+  expect(button('Start ride')).toBeUndefined();
+  await press(button('Use as HR')!);
+  expect(bridge).toHaveBeenCalledWith(
+    'selectDevice',
+    JSON.stringify({ role: 'strap', ...strap }),
+  );
+  await press(button('Forget trainer')!);
+  expect(bridge).toHaveBeenCalledWith(
+    'selectDevice',
+    JSON.stringify({ role: 'trainer', id: '', name: '' }),
+  );
+  await press(button('Use as trainer')!);
+  expect(bridge).toHaveBeenCalledWith(
+    'selectDevice',
+    JSON.stringify({ role: 'trainer', ...trainer }),
+  );
+  await press(button('Back to ride')!);
+  expect(button('Pause ride')).toBeDefined();
+  expect(bridge.mock.calls.map(([op]) => op)).not.toContain('start');
+  expect(bridge.mock.calls.map(([op]) => op)).not.toContain('finish');
+});
+
+it('loads past power only on the curve page and reuses the per-rider cache offline', async () => {
+  const samples = [
+    [0, 123, 89, 0, 120, 0],
+    [1, 125, 89, 0, 120, 0],
+  ];
+  const ride = {
+    id: 'selected',
+    started: Date.now(),
+    samples,
+    ftp: 220,
+    seconds: 2,
+    name: 'Test',
+    status: 'Synced',
+  };
+  const past = {
+    ...ride,
+    id: 'previous',
+    started: ride.started - 86400000,
+    samples: undefined,
+  };
+  const cacheKey = prefix + 'powerCurves';
+  const fetchRide = jest.fn(async () => ({
+    samples: [
+      [0, 243, 91, 129, 240, 0],
+      [1, 245, 91, 129, 240, 0],
+    ],
+  }));
+  for (const online of [true, false]) {
+    let panel!: ReactTestRenderer;
+    await act(async () => {
+      panel = create(
+        <RideAnalysis
+          ride={ride}
+          rides={[past, ride]}
+          fetchRide={fetchRide}
+          cacheKey={cacheKey}
+          np={124}
+          online={online}
+        />,
+      );
+    });
+    await act(async () => {
+      panel.root
+        .findAllByType(View)
+        .find(v => v.props.onLayout)!
+        .props.onLayout({ nativeEvent: { layout: { width: 354 } } });
+    });
+    expect(fetchRide).toHaveBeenCalledTimes(online ? 0 : 1);
+    expect(
+      panel.root.findAllByType(Text).some(t => t.props.children === 'W/bpm'),
+    ).toBe(false);
+    await act(async () => {
+      panel.root
+        .findAllByType(ScrollView)
+        .find(v => v.props.horizontal)!
+        .props.onMomentumScrollEnd({
+          nativeEvent: { contentOffset: { x: 354 } },
+        });
+    });
+    expect(fetchRide).toHaveBeenCalledTimes(1);
+    expect(fetchRide).toHaveBeenCalledWith('previous');
+    expect(
+      panel.root.findAllByType(Text).some(t => t.props.children === '244 W'),
+    ).toBe(true);
+    await act(async () => panel.unmount());
   }
 });

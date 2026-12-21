@@ -71,6 +71,7 @@ class RideModule(val ctx: ReactApplicationContext) : ReactContextBaseJavaModule(
                         handler.postDelayed({ runCatching { scanner.stopScan(cb) } }, 12000)
                     }
                     "devices" -> result = JSONArray(devices.values.toList()).toString()
+                    "selectDevice" -> checkNotNull(service) { "Ride has ended" }.selectDevice(JSONObject(data))
                     "overlayState" ->
                         result = JSONObject().put("allowed", Settings.canDrawOverlays(ctx)).toString()
                     "setOverlay" -> {
@@ -177,6 +178,7 @@ class RideService : Service() {
     var next = 0L
     var tone: ToneGenerator? = null
     val trace = mutableListOf<Int>()
+    val heartTrace = mutableListOf<Int>()
     val edits = JSONArray()
     val log by lazy { File(filesDir, "samples") }
 
@@ -202,10 +204,12 @@ class RideService : Service() {
             .put("elapsed", elapsed)
             .put("notice", notice)
             .put("trainerDetails", bike?.diagnostics())
+            .put("strapReady", strap?.ready == true)
             .put("trainerReady", sim || bike?.ready == true)
             .put("paused", paused)
             .put("sim", sim)
             .put("edits", edits)
+            .put("heartTrace", JSONArray(heartTrace.subList(traceFrom.coerceIn(0, heartTrace.size), heartTrace.size)))
             .put("trace", JSONArray(trace.subList(traceFrom.coerceIn(0, trace.size), trace.size)))
 
     override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
@@ -250,6 +254,36 @@ class RideService : Service() {
         }
         main.post(loop)
         return START_NOT_STICKY
+    }
+
+    fun selectDevice(data: JSONObject) {
+        check(!ending && !sim) { "No Bluetooth ride in progress" }
+        val role = data.getString("role")
+        val id = data.getString("id")
+        require(role == "trainer" || role == "strap")
+        require(id.isEmpty() || BluetoothAdapter.checkBluetoothAddress(id))
+        require(id.isEmpty() || id != config.optString(if (role == "trainer") "strap" else "trainer"))
+        val heart = role == "strap"
+        val replacement = if (id.isEmpty()) null else Bike(this, id, heart)
+        if (heart) {
+            strap?.close()
+            strap = replacement
+            hr = 0
+        } else {
+            paused = true
+            next = 0
+            watts = 0
+            power = 0
+            rpm = 0
+            bike?.let { old ->
+                runCatching { old.stopTrainer() }
+                Handler(Looper.getMainLooper()).postDelayed({ old.close() }, 350)
+            }
+            bike = replacement
+            notice = if (id.isEmpty()) "Select a trainer in Bluetooth" else "Connecting to trainer…"
+        }
+        config.put(role, id).put(role + "Name", data.optString("name"))
+        replacement?.connect()
     }
 
     fun action(op: String) {
@@ -345,6 +379,7 @@ class RideService : Service() {
                         )
                     log.appendText("[${(now-origin+500)/1000},$power,$rpm,$hr,$watts,$lap]\n")
                     trace.add(power)
+                    heartTrace.add(hr)
                     at++
                     elapsed++
                     next = if (next == 0L || now - next > 1200) now + 1000 else next + 1000

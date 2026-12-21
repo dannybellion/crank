@@ -66,7 +66,7 @@ final class Ride: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   var trainer:CBPeripheral?, strap:CBPeripheral?, control:CBCharacteristic?
   var timer: Timer?
   var active = false, paused = false, sim = false, ready = false, scanning = false
-  var meta = Object(), steps = [Object](), trace = [Int](), edits = [Object]()
+  var meta = Object(), steps = [Object](), trace = [Int](), heartTrace = [Int](), edits = [Object]()
   var power=0, hr=0, rpm=0, watts=0, percent=100, index=0, at=0, lap=0, elapsed=0, previous = -1, sent=0, pending = -1
   var start=0.0, next=0.0, last=0.0, requested=0.0
   var notice=""
@@ -89,6 +89,27 @@ final class Ride: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
           else if [.unauthorized,.poweredOff,.unsupported].contains(central.state) {reject("ble","Enable Bluetooth and allow access",nil);return}
         case "devices":
           value=devices.map { ["id":$0.key,"name":$0.value.name ?? "Bluetooth device"] }
+        case "selectDevice":
+          guard active, !sim, let change=try JSONSerialization.jsonObject(with:Data(data.utf8)) as? [String:String],
+                let role=change["role"], ["trainer","strap"].contains(role), let id=change["id"] else {
+            reject("ble","No Bluetooth ride in progress",nil);return
+          }
+          let replacement=device(id)
+          if !id.isEmpty && (replacement == nil || replacement == (role=="trainer" ? strap : trainer)) {
+            reject("ble","Scan for your device again",nil);return
+          }
+          if role=="trainer" {
+            paused=true;watts=0;power=0;rpm=0;next=0
+            send([8,1])
+            if let p=trainer {p.delegate=nil;central.cancelPeripheralConnection(p)}
+            trainer=replacement;control=nil;ready=false;pending = -1;previous = -1
+            notice=id.isEmpty ? "Select a trainer in Bluetooth" : "Connecting to trainer…"
+          } else {
+            if let p=strap {p.delegate=nil;central.cancelPeripheralConnection(p)}
+            strap=replacement;hr=0
+          }
+          meta[role]=id;meta[role+"Name"]=change["name"]
+          if let p=replacement {p.delegate=self;central.connect(p)}
         case "start":
           if active || FileManager.default.fileExists(atPath:file.path) {reject("busy","Ride already open",nil);return}
           meta=try JSONSerialization.jsonObject(with:Data(data.utf8)) as! Object
@@ -97,7 +118,7 @@ final class Ride: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
           try encode(meta).write(to:file,options:.atomic)
           try Data().write(to:samples)
           history=try FileHandle(forWritingTo:samples)
-          trace=[];edits=[];start=0;next=0;percent=100;index=0;at=0;elapsed=0;lap=0;previous = -1;pending = -1
+          trace=[];heartTrace=[];hr=0;power=0;rpm=0;edits=[];start=0;next=0;percent=100;index=0;at=0;elapsed=0;lap=0;previous = -1;pending = -1
           active=true;paused=false;ready=false;notice=sim ? "" : "Connecting to trainer…"
           UIApplication.shared.isIdleTimerDisabled=true
           if !sim && central.state == .poweredOn { connect() }
@@ -106,7 +127,7 @@ final class Ride: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
           if active {
             let query = try JSONSerialization.jsonObject(with: Data(data.utf8)) as? Object
             let offset = max(0, query?["traceFrom"] as? Int ?? 0)
-            value=["active":true,"steps":steps,"name":meta["name"]!,"ftp":meta["ftp"]!,"sim":sim,"power":power,"rpm":rpm,"hr":hr,"target":watts,"elapsed":elapsed,"at":at,"index":index,"percent":percent,"edits":edits,"trace":Array(trace.dropFirst(offset)),"paused":paused,"notice":notice] as Object
+            value=["active":true,"steps":steps,"name":meta["name"]!,"ftp":meta["ftp"]!,"sim":sim,"power":power,"rpm":rpm,"hr":hr,"target":watts,"elapsed":elapsed,"at":at,"index":index,"percent":percent,"edits":edits,"trace":Array(trace.dropFirst(offset)),"heartTrace":Array(heartTrace.dropFirst(offset)),"trainerReady":sim || ready,"strapReady":strap?.state == .connected && hr > 0,"paused":paused,"notice":notice] as Object
           } else if FileManager.default.fileExists(atPath:file.path) {value=["done":true]}
         case "result":
           var r=try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as! Object
@@ -147,20 +168,22 @@ final class Ride: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   func centralManager(_ c:CBCentralManager,didDiscover p:CBPeripheral,advertisementData:[String:Any],rssi:NSNumber){
     devices[p.identifier.uuidString]=p
   }
+  func device(_ id:String)->CBPeripheral? {
+    guard let u=UUID(uuidString:id) else{return nil}
+    return devices[id] ?? central.retrievePeripherals(withIdentifiers:[u]).first
+  }
   func connect(){
-    func device(_ k:String)->CBPeripheral? {
-      guard let id=meta[k] as? String,let u=UUID(uuidString:id) else{return nil}
-      return devices[id] ?? central.retrievePeripherals(withIdentifiers:[u]).first
-    }
-    trainer=device("trainer");strap=device("strap")
+    trainer=device(meta["trainer"] as? String ?? "")
+    strap=device(meta["strap"] as? String ?? "")
     if trainer==nil {notice="Scan for your trainer again"}
     for p in [trainer,strap].compactMap({$0}) {p.delegate=self;central.connect(p)}
   }
   func centralManager(_ c:CBCentralManager,didConnect p:CBPeripheral){
+    guard active && (p==trainer || p==strap) else {c.cancelPeripheralConnection(p);return}
     p.discoverServices([CBUUID(string:p==trainer ? "1826":"180D")])
   }
   func centralManager(_ c:CBCentralManager,didDisconnectPeripheral p:CBPeripheral,error:Error?){
-    guard active && !sim else{return}
+    guard active && !sim && (p==trainer || p==strap) else{return}
     if p==trainer {ready=false;paused=true;control=nil;pending = -1;previous = -1;notice="Disconnected · reconnecting"}
     else {hr=0}
     if c.state == .poweredOn {c.connect(p)}
@@ -174,7 +197,7 @@ final class Ride: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
   }
   func peripheral(_ p:CBPeripheral,didUpdateNotificationStateFor c:CBCharacteristic,error:Error?){
-    if c.uuid.uuidString=="2AD9" && c.isNotifying {control=c;send([0])}
+    if p==trainer && c.uuid.uuidString=="2AD9" && c.isNotifying {control=c;send([0])}
   }
   func send(_ bytes:[UInt8]){
     guard let c=control else{return}
@@ -182,7 +205,7 @@ final class Ride: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     trainer?.writeValue(Data(bytes),for:c,type:.withResponse)
   }
   func peripheral(_ p:CBPeripheral,didUpdateValueFor c:CBCharacteristic,error:Error?){
-    guard active,let d=c.value,d.count>=2 else{return}
+    guard active, p==trainer || p==strap, let d=c.value,d.count>=2 else{return}
     func word(_ i:Int)->Int {i+1<d.count ? Int(d[i])+256*Int(d[i+1]):0}
     switch c.uuid.uuidString {
     case "2A37":hr=d[0]&1==1 ? word(1):Int(d[1])
@@ -227,7 +250,7 @@ final class Ride: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     if duration-at<=3 || at==0 {AudioServicesPlaySystemSound(1104)}
     let row=[Int((now-start).rounded()),power,rpm,hr,watts,lap]
     history?.write(Data(("\(row)\n").utf8))
-    trace.append(power)
+    trace.append(power);heartTrace.append(hr)
     elapsed+=1;at+=1;next=now-next>1.2 ? now+1:next+1
   }
   func finish(){

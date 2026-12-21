@@ -30,6 +30,22 @@ class ConnectionTest {
     }
 
     @Test
+    fun replacingStrapDoesNotPauseRideOrAcceptOldReadings() = withBike { _, g, ride ->
+        mockStatic(SystemClock::class.java).use {
+            val strap = Bike(ride, "previous", true)
+            val hr = mock(BluetoothGattCharacteristic::class.java)
+            strap.gatt = g
+            strap.onCharacteristicChanged(g, hr, byteArrayOf(0, 118))
+            verify(ride).hr = 118
+            strap.close()
+            strap.onCharacteristicChanged(g, hr, byteArrayOf(0, 122))
+            strap.onConnectionStateChange(g, 0, BluetoothProfile.STATE_DISCONNECTED)
+            verify(ride, never()).hr = 122
+            verify(ride, never()).paused = true
+        }
+    }
+
+    @Test
     fun distinguishesMissingFtmsFromLostConnection() = withBike { bike, g, ride ->
         bike.onServicesDiscovered(g, BluetoothGatt.GATT_SUCCESS)
         verify(ride).paused = true
@@ -176,6 +192,9 @@ class ConnectionTest {
                 verify(cp).value = byteArrayOf(0x42, 44, 1)
                 confirm(0x42)
                 bike.stopTrainer()
+                // Late readings from a detached trainer cannot replace the new trainer's watts.
+                bike.onCharacteristicChanged(g, power, byteArrayOf(0, 0, -119, 0))
+                verify(ride, never()).power = 137
                 verify(cp, times(2)).value = byteArrayOf(0x41, 0)
             }
         }

@@ -13,6 +13,7 @@ import {
   Pressable,
   Alert,
   NativeModules,
+  Modal,
   BackHandler,
   Platform,
   PermissionsAndroid,
@@ -48,6 +49,8 @@ import {
   CalendarPlus,
 } from 'lucide-react-native';
 import Chart from './Chart';
+import RideAnalysis from './RideAnalysis';
+import { heart } from './Palette';
 import Library from './Library';
 import type { LibraryFilter } from './catalog';
 import Agenda, { MonthPicker } from './Agenda';
@@ -162,7 +165,9 @@ function Player({
   r,
   allowed,
   setMini,
+  bluetooth,
 }: {
+  bluetooth: () => void;
   r: any;
   allowed: boolean;
   setMini: (enabled: boolean) => void;
@@ -309,7 +314,7 @@ function Player({
     >
       {stat('Target', r.target || '—', 'W', blue)}
       {stat('Cadence', r.rpm || '—', 'rpm')}
-      {stat('Heart rate', r.hr || '—', 'bpm')}
+      {stat('Heart rate', r.hr || '—', 'bpm', r.hr ? heart : white)}
     </View>
   );
   const padding = small ? 14 : width > 980 ? 44 : 20;
@@ -323,6 +328,7 @@ function Player({
     ? (rowWidth - 12) / 3
     : (rowWidth - 48 - 18 - 10) / 5;
   const actionHeight = small ? 48 : 56;
+  const miniNeedsHelp = android && r.mini && (!allowed || r.overlayFailed);
   const cue = r.notice || (r.paused ? 'Ready when you are' : s.message);
   const cadence = !r.notice && !r.paused && s.cadence;
   const control = (op: string, Icon: any, hint: string, intensity = false) => (
@@ -370,20 +376,26 @@ function Player({
           <T size={16} b lines={1} style={{ flexShrink: 1 }}>
             {r.name}
           </T>
-          {r.trainerDetails ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Trainer details"
-              style={{ ...css.row, gap: 3 }}
-              hitSlop={8}
-              onPress={showTrainer}
-            >
-              <Bluetooth size={15} color={blue} />
-              {label(waiting ? 'Setup' : s.free ? 'Free' : 'ERG', blue)}
-            </Pressable>
-          ) : (
-            label(r.sim ? 'Sim' : s.free ? 'Free' : 'ERG', blue)
-          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Bluetooth devices"
+            style={{
+              ...css.row,
+              gap: 4,
+              backgroundColor: panel,
+              paddingHorizontal: 10,
+              paddingVertical: 7,
+              borderRadius: 12,
+            }}
+            hitSlop={6}
+            onPress={bluetooth}
+          >
+            <Bluetooth size={18} color={blue} />
+            {label(
+              r.sim ? 'Sim' : waiting ? 'Setup' : s.free ? 'Free' : 'ERG',
+              blue,
+            )}
+          </Pressable>
         </View>
         {android && (
           <Pressable
@@ -514,6 +526,15 @@ function Player({
             {cue}
           </T>
         )}
+        {miniNeedsHelp && (
+          <Pressable onPress={showMini} accessibilityRole="button" hitSlop={5}>
+            <T b size={13} c={blue}>
+              {allowed
+                ? 'Retry floating player'
+                : 'Allow floating player in Android settings'}
+            </T>
+          </Pressable>
+        )}
         {!!cadence && (
           <T size={small ? 12 : 14} c={muted}>
             Aim for {cadence.join('–')} rpm
@@ -537,6 +558,7 @@ function Player({
           progress={r.elapsed}
           edits={r.edits}
           trace={r.trace}
+          heartTrace={r.heartTrace}
         />
         <View style={css.space}>
           <T size={13} c={muted}>
@@ -600,12 +622,20 @@ function Player({
           primary
           title={
             waiting
-              ? 'Trainer details'
+              ? r.trainerDetails
+                ? 'Trainer details'
+                : 'Bluetooth devices'
               : r.paused
               ? 'Resume ride'
               : 'Pause ride'
           }
-          on={waiting ? showTrainer : act('pause')}
+          on={
+            waiting
+              ? r.trainerDetails
+                ? showTrainer
+                : bluetooth
+              : act('pause')
+          }
           style={{
             width: horizontal ? '30%' : '100%',
             height: actionHeight,
@@ -675,6 +705,7 @@ function Home({
     });
   const [busy, setBusy] = useState(false),
     [move, setMove] = useState(false);
+  const [pairing, setPairing] = useState(false);
   const [overlayAllowed, setOverlayAllowed] = useState(false);
   function checkOverlay() {
     if (android)
@@ -682,23 +713,32 @@ function Home({
         .then(r => setOverlayAllowed(!!r.allowed))
         .catch(() => setOverlayAllowed(false));
   }
-  async function setMini(enabled: boolean) {
-    try {
-      await call('setOverlay', { enabled });
-      options({ mini: enabled });
-      if (enabled) await call('overlay');
-      checkOverlay();
-    } catch (error) {
-      notify(error);
-    }
-  }
   const saving = useRef(false),
     refreshing = useRef(false);
-  const options = async (v: any) => {
-    const o = { ...opts, ...v };
-    setOpts(o);
-    await Store.setItem(devicesKey, JSON.stringify(o));
-  };
+  const currentOptions = useRef(opts);
+  const options = useCallback(
+    async (v: any) => {
+      const o = { ...currentOptions.current, ...v };
+      currentOptions.current = o;
+      setOpts(o);
+      await Store.setItem(devicesKey, JSON.stringify(o));
+    },
+    [devicesKey],
+  );
+  const setMini = useCallback(
+    async (enabled: boolean) => {
+      try {
+        await call('setOverlay', { enabled });
+        await options({ mini: enabled });
+        await Store.setItem(account.key('miniChoice'), 'done');
+        if (enabled) await call('overlay');
+        checkOverlay();
+      } catch (error) {
+        notify(error);
+      }
+    },
+    [account, options],
+  );
   function apply(data: any) {
     setPlan(data.plan);
     setVersion(data.version);
@@ -771,7 +811,10 @@ function Home({
         setLoaded(true);
       }
       const o = await Store.getItem(devicesKey);
-      if (o) setOpts(JSON.parse(o));
+      if (o) {
+        currentOptions.current = JSON.parse(o);
+        setOpts(currentOptions.current);
+      }
       gateTo(
         account.legacy && step !== 'done'
           ? 'link'
@@ -792,7 +835,8 @@ function Home({
     const sync = setInterval(() => {
       if (AppState.currentState === 'active') refresh();
     }, 60000);
-    let trace: number[] = [];
+    let trace: number[] = [],
+      heartTrace: number[] = [];
     let polling = false;
     const poll = setInterval(async () => {
       if (saving.current || polling) return;
@@ -801,8 +845,13 @@ function Home({
         const r = await call('state', { traceFrom: trace.length });
         if (r.active) {
           if (r.trace?.length) trace = trace.concat(r.trace);
-          setLive({ ...r, trace });
-        } else trace = [];
+          if (r.heartTrace?.length)
+            heartTrace = heartTrace.concat(r.heartTrace);
+          setLive({ ...r, trace, heartTrace });
+        } else {
+          trace = [];
+          heartTrace = [];
+        }
         if (r.done && !saving.current) {
           saving.current = true;
           const ride = await call('result');
@@ -816,6 +865,7 @@ function Home({
             }
           }
           await call('clear');
+          setPairing(false);
           setLive(undefined);
           saving.current = false;
           refresh();
@@ -966,8 +1016,235 @@ function Home({
     });
     return () => sub.remove();
   }, [page, summary, tab, live, chosen, move, home, library]);
+  const riding = !!live;
+  const prompted = useRef(false);
+  useEffect(() => {
+    if (!android || !riding || !gate || prompted.current) return;
+    let cancelled = false;
+    const key = account.key('miniChoice');
+    Promise.all([Store.getItem(key), call('overlayState')])
+      .then(([choice, state]) => {
+        if (
+          cancelled ||
+          choice ||
+          (state.allowed && currentOptions.current.mini)
+        )
+          return;
+        prompted.current = true;
+        Alert.alert(
+          'Use the floating player?',
+          state.allowed
+            ? 'Keep power and ride controls visible when you switch apps.'
+            : 'Keep power and ride controls visible over other apps. Choose Crank in Android settings and allow display over other apps. Then return to your ride.',
+          [
+            {
+              text: 'Not now',
+              style: 'cancel',
+              onPress: () => Store.setItem(key, 'done').catch(notify),
+            },
+            {
+              text: state.allowed ? 'Turn on' : 'Open settings',
+              onPress: () => setMini(true),
+            },
+          ],
+        );
+      })
+      .catch(notify);
+    return () => {
+      cancelled = true;
+    };
+  }, [riding, gate, account, setMini]);
+  const toggle = (name: string, k: string) => (
+    <View style={css.space}>
+      <T size={16}>{name}</T>
+      <Switch
+        value={opts[k]}
+        trackColor={{ false: edge, true: '#516889' }}
+        thumbColor={android ? (opts[k] ? accent : muted) : undefined}
+        onValueChange={v => {
+          if (k === 'mini') setMini(v);
+          else options({ [k]: v });
+        }}
+      />
+    </View>
+  );
+  async function selectDevice(role: 'trainer' | 'strap', id = '', name = '') {
+    try {
+      if (live && !live.sim) await call('selectDevice', { role, id, name });
+      await options({
+        [role]: id,
+        [role + 'Name']: name,
+        ...(role === 'trainer' && id && !live ? { sim: false } : {}),
+      });
+    } catch (e) {
+      notify(e);
+    }
+  }
+  const deviceStatus = (trainer: boolean) =>
+    live && !live.sim
+      ? (trainer ? live.trainerReady : live.strapReady)
+        ? 'Connected'
+        : 'Connecting…'
+      : opts.sim
+      ? 'Simulated rides skip Bluetooth.'
+      : 'Connects when you start a ride.';
+  const selectedDevice = (role: 'trainer' | 'strap') => {
+    const trainer = role === 'trainer';
+    return (
+      <View style={{ ...css.space, minHeight: 35 }}>
+        <View style={css.grow}>
+          <T>
+            {opts[role + 'Name'] ||
+              (trainer ? 'No trainer selected' : 'Optional chest strap')}
+          </T>
+          {!!opts[role] && live && !live.sim && (
+            <T
+              size={13}
+              c={
+                (trainer ? live.trainerReady : live.strapReady) ? green : muted
+              }
+            >
+              {deviceStatus(trainer)}
+            </T>
+          )}
+        </View>
+        {!!opts[role] && (
+          <Btn
+            small
+            title="Forget"
+            hint={trainer ? 'Forget trainer' : 'Forget heart rate monitor'}
+            on={() => selectDevice(role)}
+          />
+        )}
+      </View>
+    );
+  };
+  const deviceSettings = (
+    <View style={css.card}>
+      {!live && toggle('Simulated ride', 'sim')}
+      {android && toggle('Floating player', 'mini')}
+      {android &&
+        opts.mini &&
+        (overlayAllowed ? (
+          <T c={muted}>Appears over other apps during a ride.</T>
+        ) : (
+          <>
+            <T c={text}>
+              Permission needed. Select Crank and allow display over other apps.
+            </T>
+            <Btn title="Open Android settings" on={() => setMini(true)} />
+          </>
+        ))}
+      {live && (
+        <T c={muted}>
+          {live.sim
+            ? 'This ride uses simulated data. Selections apply to future Bluetooth rides.'
+            : 'Changing trainer pauses your ride. You can change your heart rate monitor while riding.'}
+        </T>
+      )}
+      {label('Trainer · Bluetooth')}
+      {selectedDevice('trainer')}
+      {live?.trainerDetails && (
+        <Btn
+          small
+          title="Trainer details"
+          on={() => Alert.alert('Trainer details', live.trainerDetails)}
+        />
+      )}
+      {label('Heart rate')}
+      {selectedDevice('strap')}
+      <Btn
+        title={scanning ? 'Scanning…' : 'Find devices'}
+        icon={Bluetooth}
+        on={() => !scanning && discover()}
+      />
+      {devices.map(d => {
+        const trainer = d.id === opts.trainer;
+        const strap = d.id === opts.strap;
+        return (
+          <View key={d.id} style={{ gap: 8 }}>
+            <T>{d.name}</T>
+            {trainer || strap ? (
+              <View style={{ gap: 4 }}>
+                <View
+                  accessible
+                  accessibilityLiveRegion="polite"
+                  style={{ gap: 4 }}
+                >
+                  <View style={css.row}>
+                    <Check size={16} color={green} />
+                    <T b size={13} c={green}>
+                      {trainer
+                        ? 'Trainer selected'
+                        : 'Heart rate monitor selected'}
+                    </T>
+                  </View>
+                  <T size={13} c={muted}>
+                    {deviceStatus(trainer)}
+                  </T>
+                </View>
+                {!live && trainer && opts.sim && (
+                  <Btn
+                    small
+                    title="Turn off simulation"
+                    on={() => options({ sim: false })}
+                  />
+                )}
+              </View>
+            ) : (
+              <View style={{ ...css.row, flexWrap: 'wrap' }}>
+                <Btn
+                  small
+                  title="Use as trainer"
+                  on={() => selectDevice('trainer', d.id, d.name)}
+                />
+                <Btn
+                  small
+                  title="Use as HR"
+                  on={() => selectDevice('strap', d.id, d.name)}
+                />
+              </View>
+            )}
+          </View>
+        );
+      })}
+      {!live && chosen && (
+        <Btn primary icon={Play} title="Start ride" on={start} />
+      )}
+    </View>
+  );
   if (live)
-    return <Player r={live} allowed={overlayAllowed} setMini={setMini} />;
+    return (
+      <>
+        <Player
+          r={live}
+          allowed={overlayAllowed}
+          setMini={setMini}
+          bluetooth={() => setPairing(true)}
+        />
+        {pairing && (
+          <Modal
+            visible
+            animationType="slide"
+            onRequestClose={() => setPairing(false)}
+          >
+            <SafeAreaView
+              style={{ flex: 1, backgroundColor: bg, paddingHorizontal: 18 }}
+            >
+              <View style={{ ...css.space, paddingVertical: 12 }}>
+                <T size={22} b>
+                  Bluetooth
+                </T>
+                <Btn small title="Back to ride" on={() => setPairing(false)} />
+              </View>
+              <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+                {deviceSettings}
+              </ScrollView>
+            </SafeAreaView>
+          </Modal>
+        )}
+      </>
+    );
   if (gate === 'login' || (loaded && gate === 'link'))
     return (
       <Welcome
@@ -1037,121 +1314,6 @@ function Home({
     pick(s);
     setPage('detail');
   };
-  const toggle = (name: string, k: string) => (
-    <View style={css.space}>
-      <T size={16}>{name}</T>
-      <Switch
-        value={opts[k]}
-        trackColor={{ false: edge, true: '#516889' }}
-        thumbColor={android ? (opts[k] ? accent : muted) : undefined}
-        onValueChange={v => {
-          if (k === 'mini') setMini(v);
-          else options({ [k]: v });
-        }}
-      />
-    </View>
-  );
-  const selectedDevice = (role: 'trainer' | 'strap') => {
-    const trainer = role === 'trainer';
-    return (
-      <View style={{ ...css.space, minHeight: 35 }}>
-        <T style={css.grow}>
-          {opts[role + 'Name'] ||
-            (trainer ? 'No trainer selected' : 'Optional chest strap')}
-        </T>
-        {!!opts[role] && (
-          <Btn
-            small
-            title="Forget"
-            hint={trainer ? 'Forget trainer' : 'Forget heart rate monitor'}
-            on={() => options({ [role]: '', [role + 'Name']: '' })}
-          />
-        )}
-      </View>
-    );
-  };
-  const deviceSettings = (
-    <View style={css.card}>
-      {toggle('Simulated ride', 'sim')}
-      {android && toggle('Floating player', 'mini')}
-      {android &&
-        opts.mini &&
-        (overlayAllowed ? (
-          <T c={muted}>Appears over other apps during a ride.</T>
-        ) : (
-          <>
-            <T c={text}>
-              Permission needed. Select Crank and allow display over other apps.
-            </T>
-            <Btn title="Open Android settings" on={() => setMini(true)} />
-          </>
-        ))}
-      {label('Trainer · Bluetooth')}
-      {selectedDevice('trainer')}
-      {label('Heart rate')}
-      {selectedDevice('strap')}
-      <Btn
-        title={scanning ? 'Scanning…' : 'Find devices'}
-        icon={Bluetooth}
-        on={() => !scanning && discover()}
-      />
-      {devices.map(d => {
-        const trainer = d.id === opts.trainer;
-        const strap = d.id === opts.strap;
-        return (
-          <View key={d.id} style={{ gap: 8 }}>
-            <T>{d.name}</T>
-            {trainer || strap ? (
-              <View style={{ gap: 4 }}>
-                <View
-                  accessible
-                  accessibilityLiveRegion="polite"
-                  style={{ gap: 4 }}
-                >
-                  <View style={css.row}>
-                    <Check size={16} color={green} />
-                    <T b size={13} c={green}>
-                      {trainer
-                        ? 'Trainer selected'
-                        : 'Heart rate monitor selected'}
-                    </T>
-                  </View>
-                  <T size={13} c={muted}>
-                    {opts.sim
-                      ? 'Simulated rides skip Bluetooth.'
-                      : 'Connects when you start a ride.'}
-                  </T>
-                </View>
-                {trainer && opts.sim && (
-                  <Btn
-                    small
-                    title="Turn off simulation"
-                    on={() => options({ sim: false })}
-                  />
-                )}
-              </View>
-            ) : (
-              <View style={{ ...css.row, flexWrap: 'wrap' }}>
-                <Btn
-                  small
-                  title="Use as trainer"
-                  on={() =>
-                    options({ trainer: d.id, trainerName: d.name, sim: false })
-                  }
-                />
-                <Btn
-                  small
-                  title="Use as HR"
-                  on={() => options({ strap: d.id, strapName: d.name })}
-                />
-              </View>
-            )}
-          </View>
-        );
-      })}
-      {chosen && <Btn primary icon={Play} title="Start ride" on={start} />}
-    </View>
-  );
   const back = () =>
     page === 'devices' && chosen ? setPage('detail') : home(tab);
   const header = page || summary;
@@ -1193,55 +1355,15 @@ function Home({
             </View>
           ))}
         </View>
-        <Chart
-          w={{ id: '', name: '', steps: [] }}
-          samples={rows}
-          f={summary.ftp}
-          height={173}
+        <RideAnalysis
+          key={summary.id}
+          ride={summary}
+          np={np}
+          rides={rides}
+          fetchRide={fetchRide}
+          cacheKey={account.key('powerCurves')}
+          online={status === 'Synced'}
         />
-        <View style={{ ...css.row, gap: 22 }}>
-          {[
-            ['Recorded', lime],
-            ['Target', blue],
-          ].map(([k, col]) => (
-            <View key={k} style={css.row}>
-              <View style={{ width: 16, height: 3, backgroundColor: col }} />
-              <T size={12} c={muted}>
-                {k}
-              </T>
-            </View>
-          ))}
-        </View>
-        {[
-          'Normalised power',
-          'Average target',
-          'Average cadence',
-          'Average heart rate',
-        ].map((name, i) => (
-          <View
-            key={name}
-            style={[
-              css.space,
-              {
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderColor: edge,
-                paddingTop: 12,
-              },
-            ]}
-          >
-            <T c={muted}>{name}</T>
-            <T b size={16}>
-              {
-                [
-                  Math.round(np) + ' W',
-                  avg(4) + ' W',
-                  avg(2) + ' rpm',
-                  avg(3) ? avg(3) + ' bpm' : '—',
-                ][i]
-              }
-            </T>
-          </View>
-        ))}
         {connected &&
           record &&
           !['Simulation', 'Synced'].includes(record.status) && (

@@ -84,8 +84,8 @@ android {
         manifestPlaceholders += [appAuthRedirectScheme: 'com.crank.training']
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 15
-        versionName "1.5.1"
+        versionCode 16
+        versionName "1.6.0"
         def clerk = new Properties()
         def localClerk = rootProject.file("clerk.local.properties")
         if (localClerk.exists()) localClerk.withInputStream { clerk.load(it) }

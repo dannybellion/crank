@@ -287,9 +287,11 @@ export class Account {
       this.closed = false;
       throw err;
     }
-    await Store.multiRemove([this.key('cache'), this.key('previews')]).catch(
-      () => {},
-    );
+    await Store.multiRemove([
+      this.key('cache'),
+      this.key('previews'),
+      this.key('powerCurves'),
+    ]).catch(() => {});
     if (s.native) await nativeAuth?.end().catch(() => {});
     else if (!this.legacy)
       void revoke(settings(s.clientId), {

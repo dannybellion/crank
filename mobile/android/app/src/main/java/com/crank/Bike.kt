@@ -298,6 +298,8 @@ class Bike(val ride: RideService, val address: String, val heart: Boolean) :
         value: ByteArray,
     ) =
         on(g) {
+            // Keep accepting the stop acknowledgement while a detached trainer drains.
+            if (stopping && c.uuid != controlId) return@on
             if (heart) {
                 ride.hr = if (value.u(0) and 1 == 1) value.word(1) else value.u(1)
                 lastData = SystemClock.elapsedRealtime()

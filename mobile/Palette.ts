@@ -13,3 +13,4 @@ export const bg = '#15181d',
   primary = '#a2c4ff',
   ink = '#112440',
   danger = '#ffaba3';
+export const heart = '#ff887e';

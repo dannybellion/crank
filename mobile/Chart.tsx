@@ -7,7 +7,7 @@ import Svg, {
   Path,
   Polyline,
 } from 'react-native-svg';
-import { blue, lime, edge } from './Palette';
+import { blue, lime, edge, heart } from './Palette';
 import { Workout, Step, target } from './training';
 
 type IntervalEdit = { index: number; seconds: number; restart: boolean };
@@ -43,6 +43,9 @@ type Props = {
   height?: number;
   progress?: number;
   trace?: number[];
+  heartTrace?: number[];
+  overlay?: { values: number[]; max: number; color: string };
+  cursor?: number;
   edits?: IntervalEdit[];
   samples?: number[][];
   accent?: string;
@@ -54,6 +57,9 @@ export default function Chart({
   height = 94,
   progress,
   trace = [],
+  heartTrace,
+  overlay,
+  cursor,
   edits = [],
   samples,
   accent = blue,
@@ -98,6 +104,37 @@ export default function Chart({
     vertices.push(x(arr.length) + ',' + y(arr[arr.length - 1]));
     return vertices.join(' ');
   };
+  const beats = heartTrace || samples?.map(s => s[3]);
+  // Draw each stretch of valid readings separately. A missing strap sample
+  // should leave a gap, not a sudden plunge to zero.
+  function series(
+    values: number[],
+    limit: number,
+    color: string,
+    ignoreZero = false,
+  ) {
+    const step = Math.max(1, Math.ceil(dur / 600));
+    let path = '',
+      last = -1;
+    const add = (i: number) => {
+      if (i === last) return;
+      path +=
+        (last < 0 ? 'M' : 'L') +
+        x(i).toFixed(2) +
+        ' ' +
+        y((values[i] * max) / limit).toFixed(2);
+      last = i;
+    };
+    for (let i = 0; i < values.length; i++) {
+      if (!Number.isFinite(values[i]) || (ignoreZero && !values[i])) {
+        if (last >= 0) add(i - 1);
+        last = -1;
+      } else if (last < 0 || i % step === 0 || i === values.length - 1) add(i);
+    }
+    return path ? (
+      <Path d={path} stroke={color} strokeWidth={1.8} fill="none" />
+    ) : null;
+  }
   let t = 0;
   return (
     <Svg
@@ -182,6 +219,24 @@ export default function Chart({
           strokeWidth={2.2}
           strokeLinejoin="round"
           fill="none"
+        />
+      )}
+      {beats &&
+        series(
+          beats,
+          beats.reduce((m, v) => Math.max(m, v), 200),
+          heart,
+          true,
+        )}
+      {overlay && series(overlay.values, overlay.max, overlay.color)}
+      {cursor != null && (
+        <Line
+          x1={x(cursor)}
+          x2={x(cursor)}
+          y1={0}
+          y2={height}
+          stroke="#f1f3f6"
+          strokeWidth={1.3}
         />
       )}
       {progress != null && (
