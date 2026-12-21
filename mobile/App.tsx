@@ -42,6 +42,7 @@ import {
   Bluetooth,
   Check,
   ArrowLeft,
+  Info,
   SkipForward,
   RotateCcw,
   Plus,
@@ -705,6 +706,7 @@ function Home({
     });
   const [busy, setBusy] = useState(false),
     [move, setMove] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [overlayAllowed, setOverlayAllowed] = useState(false);
   function checkOverlay() {
@@ -799,6 +801,7 @@ function Home({
     choose(undefined);
     pick(undefined);
     show(undefined);
+    setDetailsOpen(false);
     setPage('');
     setMove(false);
   }, []);
@@ -1317,24 +1320,51 @@ function Home({
   const back = () =>
     page === 'devices' && chosen ? setPage('detail') : home(tab);
   const header = page || summary;
+  const record = summary && rides.find(r => r.id === summary.id);
   let body: React.ReactNode;
   if (summary) {
+    const started = new Date(summary.started);
     const rows: number[][] = summary.samples;
     const avg = (i: number) =>
       Math.round(rows.reduce((n, s) => n + s[i], 0) / rows.length);
     const { np, tss } = rideMetrics(rows, summary.ftp);
-    const record = rides.find(r => r.id === summary.id);
     body = (
       <>
-        <View style={{ gap: 5 }}>
-          {label(summary.sim ? 'Simulation complete' : 'Ride complete', lime)}
-          <T display lines={2} size={44}>
-            {summary.name.toUpperCase()}
+        {detailsOpen && (
+          <View style={{ gap: 5 }}>
+            <T c={muted} size={13}>
+              {pretty(date(started)) +
+                ' · ' +
+                started.toLocaleTimeString('en-GB', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+            </T>
+            <T c={muted} size={13}>
+              {[
+                summary.ftp + ' W FTP',
+                !summary.sim &&
+                  record?.status !== 'Failed' &&
+                  record?.status !== 'On device' &&
+                  (record?.status || 'Saved locally'),
+                status !== 'Synced' && status,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </T>
+          </View>
+        )}
+        {summary.sim ? (
+          <T c={muted} size={13}>
+            Simulation
           </T>
-          <T c={muted}>
-            {record?.status || 'Saved locally'} · {summary.ftp} W FTP
+        ) : record?.status === 'Failed' ? (
+          <T c={red}>Intervals.icu sync failed</T>
+        ) : record?.status === 'On device' ? (
+          <T c={muted} size={13}>
+            Saved on this device
           </T>
-        </View>
+        ) : null}
         <View
           style={{
             ...css.row,
@@ -1348,8 +1378,10 @@ function Home({
             ['TSS', tss],
           ].map(([k, v]) => (
             <View key={k} style={{ flex: 1 }}>
-              {label(String(k))}
-              <T size={42} display>
+              <T c={muted} size={13}>
+                {k}
+              </T>
+              <T size={42} display lines={1}>
                 {v}
               </T>
             </View>
@@ -1698,34 +1730,69 @@ function Home({
     );
   return (
     <View style={css.grow}>
-      <View style={[css.space, { paddingHorizontal: 20, paddingVertical: 16 }]}>
-        {header ? (
-          <Pressable hitSlop={10} style={css.row} onPress={back}>
-            <ArrowLeft color={white} size={21} />
-            <T b size={17}>
-              {summary
-                ? 'Ride summary'
-                : page === 'detail'
-                ? 'Workout'
-                : page === 'plan'
-                ? 'Plan a ride'
-                : 'Devices'}
+      {summary ? (
+        <View
+          style={{
+            ...css.row,
+            paddingHorizontal: 20,
+            paddingVertical: 16,
+            gap: 14,
+            maxWidth: 680,
+            width: '100%',
+            alignSelf: 'center',
+          }}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back to calendar"
+            hitSlop={12}
+            onPress={back}
+          >
+            <ArrowLeft color={white} size={22} />
+          </Pressable>
+          <T style={css.grow} b size={23} lines={2}>
+            {summary.name}
+          </T>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Ride details"
+            hitSlop={12}
+            accessibilityState={{ expanded: detailsOpen }}
+            onPress={() => setDetailsOpen(v => !v)}
+          >
+            <Info size={20} color={detailsOpen ? blue : muted} />
+          </Pressable>
+        </View>
+      ) : (
+        <View
+          style={[css.space, { paddingHorizontal: 20, paddingVertical: 16 }]}
+        >
+          {header ? (
+            <Pressable hitSlop={10} style={css.row} onPress={back}>
+              <ArrowLeft color={white} size={21} />
+              <T b size={17}>
+                {page === 'detail'
+                  ? 'Workout'
+                  : page === 'plan'
+                  ? 'Plan a ride'
+                  : 'Devices'}
+              </T>
+            </Pressable>
+          ) : (
+            <Logo />
+          )}
+          <Pressable style={css.row} hitSlop={9} onPress={() => home(2)}>
+            {status === 'Synced' ? (
+              <CloudCheck size={17} color={green} />
+            ) : (
+              <Smartphone size={15} color={muted} />
+            )}
+            <T size={12} c={muted}>
+              {status}
             </T>
           </Pressable>
-        ) : (
-          <Logo />
-        )}
-        <Pressable style={css.row} hitSlop={9} onPress={() => home(2)}>
-          {status === 'Synced' ? (
-            <CloudCheck size={17} color={green} />
-          ) : (
-            <Smartphone size={15} color={muted} />
-          )}
-          <T size={12} c={muted}>
-            {status}
-          </T>
-        </Pressable>
-      </View>
+        </View>
+      )}
       {tab === 0 && !header ? (
         body
       ) : (

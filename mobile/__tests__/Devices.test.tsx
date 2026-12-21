@@ -490,7 +490,34 @@ it('opens a planned workout and a recorded ride straight from the same calendar 
       .filter(x => x.props.onPress)[0],
   );
   await press(item('Easy spin'));
-  expect(texts()).toContain('Ride summary');
+  expect(texts()).toContain('Easy spin');
+  expect(texts()).not.toContain('Ride summary');
+  expect(texts()).not.toContain('RIDE COMPLETE');
+  expect(texts()).not.toContain('Ride profile');
+  await press(button('Ride details')!);
+  expect(texts()).toContainEqual(expect.stringContaining('200 W FTP'));
+  await press(button('Ride details')!);
+  expect(texts()).not.toContainEqual(expect.stringContaining('200 W FTP'));
+  const analysis = app.root.findByType(RideAnalysis);
+  await act(async () => {
+    analysis
+      .findAllByType(View)
+      .find(v => v.props.onLayout)!
+      .props.onLayout({ nativeEvent: { layout: { width: 354 } } });
+  });
+  expect(texts()).not.toContain('Tap the chart for readings at any point.');
+  expect(texts()).not.toContain('Power + HR');
+  await press(button('Chart options')!);
+  expect(texts()).toContain('W/bpm');
+  const mode = analysis.findAll(
+    n =>
+      n.props.onPress &&
+      n.findAllByType(Text).some(t => t.props.children === 'IF'),
+  )[0];
+  await press(mode);
+  expect(texts()).toContain('IF');
+  expect(texts()).not.toContain('Power + HR');
+  expect(button('Power curve')).toBeDefined();
   await press(button('Done')!);
   await press(button('Plan for ' + pretty(now))!);
   expect(texts()).toContain('Plan a ride');

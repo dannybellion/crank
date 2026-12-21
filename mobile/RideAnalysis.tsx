@@ -14,6 +14,7 @@ import {
   T,
 } from './Edition';
 import { Recording } from './calendar';
+import { SlidersHorizontal } from 'lucide-react-native';
 import Chart from './Chart';
 import {
   Curve,
@@ -178,18 +179,42 @@ function PowerCurve({
     )
       ticks.push(i);
   if (last) ticks.push(last);
+  const previous = history.curve[selected];
+  const note = !history.total
+    ? 'No earlier rides'
+    : !history.done
+    ? 'Loading…'
+    : !history.count
+    ? 'Unavailable'
+    : previous == null
+    ? 'No matching effort'
+    : null;
+  const partial =
+    history.done && history.count > 0 && history.count < history.total;
   return (
     <View style={{ width, gap: 7 }}>
-      <View style={css.space}>
-        <Key color={lime} name="This ride" />
-        <Key
-          color={blue}
-          name={
-            history.done && history.count < history.total
-              ? '90-day best · partial'
-              : '90-day best'
-          }
-        />
+      <View style={{ ...css.space, minHeight: 42 }}>
+        <View style={{ gap: 3 }}>
+          <Key color={lime} name="This ride" />
+          <T b c={lime} size={17}>
+            {watts(curve[selected])}
+          </T>
+        </View>
+        <T b>{duration(durations[selected])} best</T>
+        <View style={{ gap: 3, alignItems: 'flex-end' }}>
+          <Key
+            color={blue}
+            name={partial ? '90-day best · partial' : '90-day best'}
+          />
+          <T
+            b
+            c={note ? muted : blue}
+            size={note ? 12 : 17}
+            style={{ lineHeight: 22 }}
+          >
+            {note ?? watts(previous)}
+          </T>
+        </View>
       </View>
       <Pressable
         accessibilityRole="adjustable"
@@ -266,32 +291,6 @@ function PowerCurve({
           </View>
         </View>
       </Pressable>
-      <View style={css.space}>
-        <T b>{duration(durations[selected])} best</T>
-        <T b c={lime} size={17}>
-          {watts(curve[selected])}
-        </T>
-        <T b c={blue} size={17}>
-          {watts(history.curve[selected] ?? null)}
-        </T>
-      </View>
-      <T c={muted} size={12}>
-        {!history.total
-          ? 'No earlier recorded rides in the previous 90 days.'
-          : !history.done
-          ? 'Loading previous rides…'
-          : !history.count
-          ? 'Earlier rides are unavailable. Reconnect to load them.'
-          : history.count < history.total
-          ? history.count + ' of ' + history.total + ' earlier rides available.'
-          : history.curve[selected] == null
-          ? 'No earlier continuous effort of this duration.'
-          : 'Tap a duration to compare with ' +
-            history.count +
-            ' earlier ride' +
-            (history.count === 1 ? '' : 's') +
-            '.'}
-      </T>
     </View>
   );
 }
@@ -303,6 +302,7 @@ export default function RideAnalysis(props: Props) {
     [page, setPage] = useState(0),
     [load, enable] = useState(false);
   const [mode, choose] = useState('Power + HR');
+  const [options, showOptions] = useState(false);
   const [index, inspect] = useState<number>();
   const scroller = useRef<ScrollView>(null);
   const signals = useMemo(() => rideSignals(rows, ftp), [rows, ftp]);
@@ -327,6 +327,7 @@ export default function RideAnalysis(props: Props) {
   const hasHR = !!signals.meanHR;
   function go(i: number, scroll = true) {
     setPage(i);
+    showOptions(false);
     if (i === 1) enable(true);
     if (scroll) scroller.current?.scrollTo({ x: i * width, animated: true });
   }
@@ -337,37 +338,6 @@ export default function RideAnalysis(props: Props) {
         style={{ gap: 5 }}
         onLayout={e => resize(Math.floor(e.nativeEvent.layout.width))}
       >
-        <View style={css.space}>
-          <T size={18} b>
-            {page ? 'Power curve' : 'Ride profile'}
-          </T>
-          <View style={{ ...css.row, gap: 0 }}>
-            {['Ride profile', 'Power curve'].map((title, i) => (
-              <Pressable
-                key={title}
-                accessibilityRole="button"
-                accessibilityLabel={title}
-                accessibilityState={{ selected: page === i }}
-                onPress={() => go(i)}
-                style={{
-                  height: 36,
-                  width: 32,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <View
-                  style={{
-                    width: page === i ? 17 : 7,
-                    height: 7,
-                    borderRadius: 4,
-                    backgroundColor: page === i ? blue : muted,
-                  }}
-                />
-              </Pressable>
-            ))}
-          </View>
-        </View>
         {width > 0 && (
           <ScrollView
             horizontal
@@ -383,7 +353,7 @@ export default function RideAnalysis(props: Props) {
             }
           >
             <View style={{ width, gap: 7 }}>
-              <View style={css.space}>
+              <View style={{ ...css.space, minHeight: 42 }}>
                 <Key color={lime} name={sample ? watts(sample[1]) : 'Power'} />
                 <Key color={blue} name={sample ? watts(sample[4]) : 'Target'} />
                 {hasHR && (
@@ -412,8 +382,53 @@ export default function RideAnalysis(props: Props) {
                     }
                   />
                 )}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Chart options"
+                  accessibilityState={{ expanded: options }}
+                  hitSlop={10}
+                  onPress={() => showOptions(!options)}
+                >
+                  <SlidersHorizontal size={18} color={options ? blue : muted} />
+                </Pressable>
               </View>
+              {options && (
+                <View style={{ ...css.row, gap: 3 }}>
+                  {[
+                    hasHR ? 'Power + HR' : 'Power',
+                    'IF',
+                    ...(hasHR ? ['W/bpm'] : []),
+                  ].map((name, i) => {
+                    const option = i === 0 ? 'Power + HR' : name;
+                    return (
+                      <Pressable
+                        key={name}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: option === mode }}
+                        onPress={() => {
+                          choose(option);
+                          showOptions(false);
+                          inspect(undefined);
+                        }}
+                        style={{
+                          paddingVertical: 8,
+                          flex: i === 0 ? 1.4 : 1,
+                          alignItems: 'center',
+                          borderRadius: 10,
+                          backgroundColor:
+                            mode === option ? raised : 'transparent',
+                        }}
+                      >
+                        <T b size={13} c={mode === option ? white : muted}>
+                          {name}
+                        </T>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
               <Pressable
+                accessibilityHint="Tap the chart for readings at a point in the ride."
                 accessibilityLabel="Inspect ride profile"
                 onPress={e =>
                   inspect(
@@ -451,49 +466,36 @@ export default function RideAnalysis(props: Props) {
                   </View>
                 </View>
               </Pressable>
-              <View style={{ ...css.row, gap: 3 }}>
-                {[
-                  hasHR ? 'Power + HR' : 'Power',
-                  'IF',
-                  ...(hasHR ? ['W/bpm'] : []),
-                ].map((name, i) => {
-                  const option = i === 0 ? 'Power + HR' : name;
-                  return (
-                    <Pressable
-                      key={name}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: option === mode }}
-                      onPress={() => {
-                        choose(option);
-                        inspect(undefined);
-                      }}
-                      style={{
-                        paddingVertical: 8,
-                        flex: i === 0 ? 1.4 : 1,
-                        alignItems: 'center',
-                        borderRadius: 10,
-                        backgroundColor:
-                          mode === option ? raised : 'transparent',
-                      }}
-                    >
-                      <T b size={13} c={mode === option ? white : muted}>
-                        {name}
-                      </T>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              <T size={12} c={muted}>
-                {ratio
-                  ? 'Power ÷ heart rate over the last 30 seconds'
-                  : overlay
-                  ? 'Intensity Factor from the start of the ride'
-                  : 'Tap the chart for readings at any point.'}
-              </T>
             </View>
             <PowerCurve width={width} curve={curve} history={history} />
           </ScrollView>
         )}
+        <View style={{ ...css.row, gap: 0, justifyContent: 'center' }}>
+          {['Ride profile', 'Power curve'].map((title, i) => (
+            <Pressable
+              key={title}
+              accessibilityRole="button"
+              accessibilityLabel={title}
+              accessibilityState={{ selected: page === i }}
+              onPress={() => go(i)}
+              style={{
+                height: 36,
+                width: 32,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <View
+                style={{
+                  width: page === i ? 17 : 7,
+                  height: 7,
+                  borderRadius: 4,
+                  backgroundColor: page === i ? blue : edge,
+                }}
+              />
+            </Pressable>
+          ))}
+        </View>
       </View>
       {[
         ['Normalised power', Math.round(np) + ' W'],
