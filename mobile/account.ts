@@ -1,4 +1,4 @@
-import { NativeModules } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import * as Keychain from 'react-native-keychain';
 import {
   authorize,
@@ -22,6 +22,14 @@ export const nativeAuth = NativeModules.RiderAuth as
     }
   | undefined;
 const { origin } = deployment;
+// The stock iOS build has no hosted identity provider. Self-hosted
+// deployments supply their own origin and keep the normal sign-in flow.
+function isStandalone() {
+  return (
+    nativeAuth?.standalone === true ||
+    (Platform?.OS === 'ios' && deployment.origin === 'https://crank.example')
+  );
+}
 const prefixFor = (rider: string) => 'crank:' + origin + ':' + rider + ':';
 export function recordingKey(ride: { id: string; owner?: string }) {
   const owner =
@@ -118,10 +126,10 @@ export class Account {
     if (!result) throw Error('Could not save this sign-in securely.');
   }
   get standalone() {
-    return nativeAuth?.standalone === true;
+    return isStandalone();
   }
   static async restore() {
-    if (nativeAuth?.standalone)
+    if (isStandalone())
       return new Account({
         rider: 'local',
         clientId: 'standalone',

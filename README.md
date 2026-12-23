@@ -88,7 +88,7 @@ For a local build, configure `mobile/deployment.local.ts` using the [setup guide
 
 **Android** requires JDK 17 and Android SDK 36. Set `ANDROID_HOME`. In a second terminal, run `npm run android` from `mobile` with your device or emulator connected. For native tests and a debug APK, run `./gradlew :app:testDebugUnitTest :app:assembleDebug` from `mobile/android`. Use your own private signing credentials for release builds. Add `-Pstandalone` to Gradle commands for the local-only Android app, which uses a separate package ID and starts without sign-in.
 
-**iOS** requires macOS, Xcode and CocoaPods. Run `pod install` in `mobile/ios`, then open `Crank.xcworkspace`. Select the Crank scheme, choose your signing team and a unique bundle identifier for your device, then run the app. Start with a simulated session. A simulator build alone cannot verify Bluetooth control.
+**iOS** requires macOS, Xcode and CocoaPods. The default iOS build opens directly in standalone mode. Leave out `deployment.local.ts` to test without an account, or set a real server origin there for hosted sign-in. Run `pod install` in `mobile/ios`, then open `Crank.xcworkspace`. Select the Crank scheme, choose your signing team and a unique bundle identifier for your device, then run the app. Start with a simulated session. A simulator build alone cannot verify Bluetooth control.
 
 <details>
 <summary>MCP tools for developers</summary>

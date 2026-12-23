@@ -5,6 +5,7 @@ import { Account, recordingKey, SignInRequired } from '../account';
 import { deployment } from '../deployment';
 
 jest.mock('react-native', () => ({
+  Platform: { OS: 'ios' },
   NativeModules: {
     RiderAuth: {
       token: jest.fn(),
@@ -296,4 +297,19 @@ describe('standalone Android preview', () => {
     );
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+test('stock iOS builds open local workouts without login and configured servers retain sign-in', async () => {
+  const hosted = deployment.origin;
+  try {
+    deployment.origin = 'https://crank.example';
+    const account = await Account.restore();
+    expect(account?.standalone).toBe(true);
+    expect((await account!.request('state')).plan.workouts).toHaveLength(3);
+    expect(Keychain.getGenericPassword).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    deployment.origin = hosted;
+  }
+  expect(await Account.restore()).toBeNull();
 });
