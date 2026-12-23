@@ -17,6 +17,7 @@ class RiderAuth(context: ReactApplicationContext) : ReactContextBaseJavaModule(c
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     override fun getName() = "RiderAuth"
     override fun getConstants() = mapOf<String, Any>(
+        "standalone" to (BuildConfig.APPLICATION_ID == "com.crank.standalone"),
         "enabled" to reactApplicationContext.getString(R.string.clerk_publishable_key).isNotBlank()
     )
     override fun invalidate() {

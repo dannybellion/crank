@@ -699,7 +699,7 @@ function Home({
     [devices, setDevices] = useState<any[]>([]),
     [scanning, scan] = useState(false),
     [opts, setOpts] = useState<any>({
-      sim: false,
+      sim: !!account.standalone,
       mini: false,
       trainer: '',
       strap: '',
@@ -1634,98 +1634,115 @@ function Home({
           </View>
         </View>
         {deviceSettings}
-        <View style={css.card}>
-          {label('Account · ' + status)}
-          <T>
-            {account.rider === 'original'
-              ? 'Personal account'
-              : 'Rider ' + account.rider.slice(0, 8)}
-          </T>
-          {account.legacy || status === 'Sign in again' ? (
-            <>
+        {account.standalone ? (
+          <View style={css.card}>
+            <T b>On this phone</T>
+            <T>
+              Workouts and rides are stored on this phone only. Uninstalling
+              Crank deletes them. Cloud sync and Intervals.icu are unavailable
+              in this preview.
+            </T>
+          </View>
+        ) : (
+          <>
+            {' '}
+            <View style={css.card}>
+              {label('Account · ' + status)}
               <T>
-                {account.legacy
-                  ? 'Link your rides and workouts to a Crank account so you can access them on other devices.'
-                  : 'Sign in to keep syncing your workouts and rides.'}
+                {account.rider === 'original'
+                  ? 'Personal account'
+                  : 'Rider ' + account.rider.slice(0, 8)}
               </T>
-              <Btn
-                title={account.legacy ? 'Link account' : 'Sign in'}
-                on={showLogin}
-                primary
-              />
-            </>
-          ) : (
-            <>
-              <Btn title="Connected apps" on={loadConnections} />
-              {connections?.length === 0 && (
-                <T c={muted}>No training apps connected.</T>
-              )}
-              {connections?.map(c => (
-                <View style={css.space} key={c.id}>
-                  <View style={css.grow}>
-                    <T b>{c.host}</T>
-                    <T c={muted} size={12}>
-                      {new Date(c.created * 1000).toLocaleDateString()}
-                    </T>
-                  </View>
+              {account.legacy || status === 'Sign in again' ? (
+                <>
+                  <T>
+                    {account.legacy
+                      ? 'Link your rides and workouts to a Crank account so you can access them on other devices.'
+                      : 'Sign in to keep syncing your workouts and rides.'}
+                  </T>
                   <Btn
-                    small
-                    title="Revoke"
-                    on={() =>
-                      Alert.alert(
-                        'Revoke access?',
-                        c.host + ' will lose access to your training data.',
-                        [
-                          { text: 'Cancel', style: 'cancel' },
-                          {
-                            text: 'Revoke',
-                            onPress: () =>
-                              request('connections', { id: c.id })
-                                .then(loadConnections)
-                                .catch(notify),
-                          },
-                        ],
-                      )
-                    }
+                    title={account.legacy ? 'Link account' : 'Sign in'}
+                    on={showLogin}
+                    primary
                   />
-                </View>
-              ))}
-            </>
-          )}
-          {!account.legacy && <Btn title="Sign out" on={signOut} />}
-        </View>
-        <View style={css.card}>
-          {label(
-            'Intervals.icu · ' + (connected ? 'Connected' : 'Not connected'),
-          )}
-          <TextInput
-            secureTextEntry
-            style={css.input}
-            value={key}
-            autoCapitalize="none"
-            autoCorrect={false}
-            onChangeText={setKey}
-            placeholderTextColor={muted}
-            placeholder="Intervals.icu API key"
-          />
-          <Btn
-            title={connected && !key ? 'Disconnect' : 'Connect Intervals.icu'}
-            on={async () => {
-              try {
-                if (!connected && !key) return;
-                await request('intervals', { key });
-                setKey('');
-                await refresh();
-              } catch (e) {
-                notify(e);
-              }
-            }}
-          />
-          <T c={muted}>
-            Connecting uploads saved indoor rides and future rides. Simulations
-            stay in Crank.
-          </T>
-        </View>
+                </>
+              ) : (
+                <>
+                  <Btn title="Connected apps" on={loadConnections} />
+                  {connections?.length === 0 && (
+                    <T c={muted}>No training apps connected.</T>
+                  )}
+                  {connections?.map(c => (
+                    <View style={css.space} key={c.id}>
+                      <View style={css.grow}>
+                        <T b>{c.host}</T>
+                        <T c={muted} size={12}>
+                          {new Date(c.created * 1000).toLocaleDateString()}
+                        </T>
+                      </View>
+                      <Btn
+                        small
+                        title="Revoke"
+                        on={() =>
+                          Alert.alert(
+                            'Revoke access?',
+                            c.host + ' will lose access to your training data.',
+                            [
+                              { text: 'Cancel', style: 'cancel' },
+                              {
+                                text: 'Revoke',
+                                onPress: () =>
+                                  request('connections', { id: c.id })
+                                    .then(loadConnections)
+                                    .catch(notify),
+                              },
+                            ],
+                          )
+                        }
+                      />
+                    </View>
+                  ))}
+                </>
+              )}
+              {!account.legacy && <Btn title="Sign out" on={signOut} />}
+            </View>
+            <View style={css.card}>
+              {label(
+                'Intervals.icu · ' +
+                  (connected ? 'Connected' : 'Not connected'),
+              )}
+              <TextInput
+                secureTextEntry
+                style={css.input}
+                value={key}
+                autoCapitalize="none"
+                autoCorrect={false}
+                onChangeText={setKey}
+                placeholderTextColor={muted}
+                placeholder="Intervals.icu API key"
+              />
+              <Btn
+                title={
+                  connected && !key ? 'Disconnect' : 'Connect Intervals.icu'
+                }
+                on={async () => {
+                  try {
+                    if (!connected && !key) return;
+                    await request('intervals', { key });
+                    setKey('');
+                    await refresh();
+                  } catch (e) {
+                    notify(e);
+                  }
+                }}
+              />
+              <T c={muted}>
+                Connecting uploads saved indoor rides and future rides.
+                Simulations stay in Crank.
+              </T>
+            </View>
+          </>
+        )}
       </>
     );
   return (
@@ -1782,13 +1799,15 @@ function Home({
             <Logo />
           )}
           <Pressable style={css.row} hitSlop={9} onPress={() => home(2)}>
-            {status === 'Synced' ? (
+            {!account.standalone && status === 'Synced' ? (
               <CloudCheck size={17} color={green} />
             ) : (
               <Smartphone size={15} color={muted} />
             )}
             <T size={12} c={muted}>
-              {status}
+              {account.standalone && status === 'Synced'
+                ? 'On this phone'
+                : status}
             </T>
           </Pressable>
         </View>

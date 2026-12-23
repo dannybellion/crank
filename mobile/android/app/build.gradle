@@ -80,15 +80,16 @@ android {
 
     namespace "com.crank"
     defaultConfig {
-        applicationId "com.crank"
-        manifestPlaceholders += [appAuthRedirectScheme: 'com.crank.training']
+        def standalone = project.hasProperty("standalone")
+        applicationId standalone ? "com.crank.standalone" : "com.crank"
+        manifestPlaceholders += [appAuthRedirectScheme: (standalone ? 'com.crank.standalone' : 'com.crank.training')]
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 16
-        versionName "1.6.0"
+        versionCode 17
+        versionName "1.6.1"
         def clerk = new Properties()
         def localClerk = rootProject.file("clerk.local.properties")
-        if (localClerk.exists()) localClerk.withInputStream { clerk.load(it) }
+        if (!standalone && localClerk.exists()) localClerk.withInputStream { clerk.load(it) }
         resValue "string", "clerk_publishable_key", clerk.getProperty("publishableKey", "")
     }
     signingConfigs {

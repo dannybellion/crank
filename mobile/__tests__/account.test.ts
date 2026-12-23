@@ -229,3 +229,71 @@ test('native linking uses the existing phone and leaves the original rider out o
   expect(await Store.getItem(next.key('tour'))).toBeNull();
   expect(next.legacy).toBe(false);
 });
+
+describe('standalone Android preview', () => {
+  const auth = require('react-native').NativeModules.RiderAuth;
+  beforeEach(() => {
+    auth.standalone = true;
+  });
+  afterEach(() => {
+    delete auth.standalone;
+  });
+
+  it('plans and moves sessions without signing in and persists FTP', async () => {
+    const local = (await Account.restore())!;
+    const state = await local.request('state');
+    const workout = state.plan.workouts[0].id;
+    const scheduled = await local.request('plan', {
+      version: state.version,
+      changes: [{ action: 'schedule', workout, date: '2026-12-23' }],
+    });
+    const session = scheduled.plan.sessions[0].id;
+    await expect(
+      local.request('ftp', { version: state.version, ftp: 250 }),
+    ).rejects.toThrow('Refresh');
+    const moved = await local.request('plan', {
+      version: scheduled.version,
+      changes: [{ action: 'move', session, date: '2026-12-24' }],
+    });
+    expect(moved.plan.sessions[0].date).toBe('2026-12-24');
+    const saved = await local.request('ftp', {
+      version: moved.version,
+      ftp: 250,
+    });
+    await local.request('plan', {
+      version: saved.version,
+      changes: [{ action: 'remove', session }],
+    });
+    const reopened = (await Account.restore())!;
+    expect((await reopened.request('state')).plan).toMatchObject({
+      ftp: 250,
+      sessions: [],
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps readings and one summary across repeated saves without uploading', async () => {
+    const local = (await Account.restore())!;
+    const ride = {
+      id: 'ride-42',
+      started: 42,
+      sim: true,
+      samples: [
+        [0, 130],
+        [1, 150],
+      ],
+    };
+    await Promise.all([
+      local.request('ride', ride),
+      local.request('ride', ride),
+    ]);
+    expect((await local.request('state')).rides).toEqual([
+      expect.objectContaining({ avg: 140, seconds: 2, status: 'Simulation' }),
+    ]);
+    expect(await local.request('ride/ride-42')).toEqual(ride);
+    await expect(local.request('intervals', {})).rejects.toThrow(
+      'hosted account',
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});

@@ -16,15 +16,17 @@ Crank is a free indoor cycling app I built for my own training. Most evenings I 
 
 ## Can I ride it today?
 
-**Android** is the preview platform. You need a Crank account and an app built for the same server. If you’ve been invited, ask your host for the matching APK and install it on your phone. If you’re running your own instance, start with the [server and account guide](docs/rider-accounts.md), then [build the app](#development). The example server addresses are placeholders.
+**On iPhone, iPad or Android** you can [try Crank in a browser](https://veloracycling.com/tools/crank) right now. Choose a workout, adjust the intensity and skip ahead. The browser demo uses simulated readings and doesn’t connect to a trainer.
 
-**iPhone and iPad** are experimental. This repository includes the iOS project for developers. There’s no public TestFlight or App Store download linked here yet. Trainer control and background recording still need testing on real Apple devices. The floating player is Android-only.
+**Android** — [get the standalone preview](https://github.com/dannybellion/crank/releases/tag/v1.6.1-preview.1). Download `Crank-1.6.1-standalone.apk` to your phone and open it to install. No account needed. It starts in simulation mode and includes three workouts. Training history stays on this device. Uninstalling or clearing app storage deletes it.
 
-**No trainer handy?** Once signed in, you can try a simulated ride. It appears in your calendar with a simulation label and stays out of Intervals.icu.
+**iPhone and iPad** — the native app is experimental. There’s no public TestFlight link yet. Trainer control and background recording still need testing on Apple hardware. The floating player is Android-only.
+
+**Hosted accounts** — the standalone APK works independently of the server. To use cloud sync, Intervals.icu or an AI assistant, you need a separate build configured for your own server or an invitation from a host. See the [server and account guide](docs/rider-accounts.md).
 
 ## Your first ride
 
-1. **Sign in.** Choose **Get started** for a new account or **Sign in** to return. Check your FTP in Settings. Crank starts at 200 watts and uses this value to calculate your targets.
+1. **Open Settings.** Check your FTP in Settings. Crank starts at 200 watts and uses this value to calculate your targets.
 2. **Try a short session.** Turn on **Simulated ride**, open **Library** and pick an endurance workout. Try pausing, skipping an interval and changing the intensity. End the ride and tap it in **Calendar** to see the results.
 3. **Connect your kit.** Wake your trainer, close any other app controlling it and allow Bluetooth access. Tap **Find devices**, select your trainer and add a heart-rate strap if you have one. Turn off **Simulated ride**.
 4. **Start easy.** Pick a short, low-power effort. In ERG mode the trainer adjusts resistance to hold the target. Check that the resistance follows the target and that pause works. If the resistance feels wrong, stop pedalling and end the session.
@@ -37,7 +39,7 @@ Tap a day in **Calendar** to add a workout. If plans change, hold the workout un
 
 ### Describe a workout
 
-You can ask Claude or another compatible assistant to create and schedule sessions. For example, try this.
+With a hosted account you can ask Claude or another compatible assistant to create and schedule sessions. For example, try this.
 
 > Give me a ten-minute warm-up, then three eight-minute efforts at 90% of FTP with three minutes easy between them. Finish with a five-minute cool-down. Save it as Tuesday Sweet Spot and put it in next Tuesday’s calendar.
 
@@ -53,7 +55,7 @@ Add your host’s connector address (for example, `https://your-server.example/m
 
 Open a completed ride in **Calendar**. Tap the chart for individual readings or swipe to compare your best sustained power with the previous 90 days.
 
-To send real rides to **Intervals.icu**, copy your API key from the developer section of [Intervals.icu settings](https://intervals.icu/settings) into Crank’s **Settings**. Connecting also queues previous real rides. You can retry a failed upload from its ride summary. Keep your key private.
+In a hosted build, to send real rides to **Intervals.icu**, copy your API key from the developer section of [Intervals.icu settings](https://intervals.icu/settings) into Crank’s **Settings**. Connecting also queues previous real rides. You can retry a failed upload from its ride summary. Keep your key private.
 
 ## Development
 
@@ -84,7 +86,7 @@ npm test -- --runInBand
 
 For a local build, configure `mobile/deployment.local.ts` using the [setup guide](docs/rider-accounts.md). Start Metro with `npm start` in the mobile directory.
 
-**Android** requires JDK 17 and Android SDK 36. Set `ANDROID_HOME`. In a second terminal, run `npm run android` from `mobile` with your device or emulator connected. For native tests and a debug APK, run `./gradlew :app:testDebugUnitTest :app:assembleDebug` from `mobile/android`. Use your own private signing credentials for release builds.
+**Android** requires JDK 17 and Android SDK 36. Set `ANDROID_HOME`. In a second terminal, run `npm run android` from `mobile` with your device or emulator connected. For native tests and a debug APK, run `./gradlew :app:testDebugUnitTest :app:assembleDebug` from `mobile/android`. Use your own private signing credentials for release builds. Add `-Pstandalone` to Gradle commands for the local-only Android app, which uses a separate package ID and starts without sign-in.
 
 **iOS** requires macOS, Xcode and CocoaPods. Run `pod install` in `mobile/ios`, then open `Crank.xcworkspace`. Select the Crank scheme, choose your signing team and a unique bundle identifier for your device, then run the app. Start with a simulated session. A simulator build alone cannot verify Bluetooth control.
 

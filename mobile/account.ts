@@ -7,10 +7,12 @@ import {
   AuthConfiguration,
 } from 'react-native-app-auth';
 import Store from '@react-native-async-storage/async-storage';
+import { localTraining } from './localTraining';
 import { deployment } from './deployment';
 
 export const nativeAuth = NativeModules.RiderAuth as
   | {
+      standalone?: boolean;
       enabled: boolean;
       sendEmail(email: string, create: boolean): Promise<void>;
       verify(code: string, create: boolean): Promise<void>;
@@ -115,7 +117,18 @@ export class Account {
     );
     if (!result) throw Error('Could not save this sign-in securely.');
   }
+  get standalone() {
+    return nativeAuth?.standalone === true;
+  }
   static async restore() {
+    if (nativeAuth?.standalone)
+      return new Account({
+        rider: 'local',
+        clientId: 'standalone',
+        accessToken: '',
+        refreshToken: '',
+        expires: 0,
+      });
     const entry = await Keychain.getGenericPassword(service);
     if (entry) return new Account(JSON.parse(entry.password));
     if (deployment.migrateLegacy) {
@@ -168,6 +181,7 @@ export class Account {
     }
   }
   async request(path: string, data?: unknown) {
+    if (this.standalone) return localTraining(path, data);
     if (this.closed) throw new SignInRequired();
     if (this.session.native) {
       let jwt: string;
