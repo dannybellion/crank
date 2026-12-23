@@ -1,27 +1,95 @@
 # Crank
 
-Crank is an indoor cycling app with individual rider accounts. The phone controls the trainer and records the workout locally. The Cloudflare Worker stores the workout library, snapshots planned sessions, serves MCP, generates FIT files and forwards completed rides to Intervals.icu.
+**Plan a week of indoor rides, jump on the turbo and see how the session went.**
 
-## First ride on Android
+Crank is a free indoor cycling app I built for my own training. Most evenings I want to pick a workout I’ve done before, put something on to watch and let the trainer handle the resistance. During the ride, the two things I keep looking for are right there in big numbers — my power and the time left in the interval.
 
-1. Install a build configured for your server. If you're hosting your own instance, follow the [server setup and migration guide](docs/rider-accounts.md).
-2. Choose **Get started** for a new account or **Sign in** to return. In a private deployment, ask the server owner for access. On a previously paired phone, install the update in place and choose **Create account** to link the existing profile. **Maybe later** keeps your current access. Resume from **Settings → Account → Link account**.
-3. New profiles start with an optional setup for FTP, trainer, heart rate and Intervals.icu. You can leave individual steps for later in Settings. Check your FTP before riding. The starting value is 200 W.
-4. Try a practice session by turning on **Simulated ride**. Simulations are labelled in the calendar and never sent to Intervals.icu.
-5. For a real ride, wake the KICKR CORE and chest strap, close other apps controlling the trainer, allow nearby devices, then use **Find devices**. Choose each sensor's role. Turn off simulation. Android supports FTMS and a Wahoo Cycling Power control path for the KICKR CORE.
-6. Enable **Floating player** and grant display over other apps. You can also use the window icon beside End during a ride. Drag the text area to move it. Some Android screens hide overlays. Return through the Crank notification.
-7. In **Calendar**, tap an empty day or the date beside a workout to plan a ride. Hold a planned workout until it lifts. Drag it to the highlighted day and release. Hold near the top or bottom to scroll. Tap the workout to start it or use **Reschedule** or **Remove**. Tap a completed ride for its full summary. Swipe down to see earlier rides and up to see future weeks. Tap **Today** to return. The arrows move by week and the month name opens the date picker. In **Library** browse by the highest target intensity or search by workout name or zone. Recovery and free rides appear under Endurance. Sweet spot appears under Tempo. Tap any workout to start it. Rides are recorded without a network connection.
-8. For automatic exports, enter your Intervals.icu API key in **Settings**. Get it from the developer section of your [Intervals.icu settings](https://intervals.icu/settings). Connecting queues any previous real rides. Pull to refresh the status. Failed transfers can be retried from a ride summary. Disconnect clears the stored token.
+<p align="center">
+  <img src="docs/screens/ride.png" width="30%" alt="Crank showing 236 watts with 1 minute 38 seconds left in a tempo interval">
+  <img src="docs/screens/summary.png" width="30%" alt="Ride summary comparing power, target and heart rate across three efforts">
+  <img src="docs/screens/power-curve.png" width="30%" alt="Power curve comparing this ride with the previous 90 days">
+</p>
 
-Use a short low-power ride for the first physical test. Verify the selected trainer, actual resistance, heart rate, pause and return from another app before relying on unattended transitions. If resistance is unexpected, stop pedalling and end the ride. A disconnection pauses the session. Resume when the trainer has reconnected.
+*From left to right — riding an interval, reviewing the session and comparing your best efforts. Android preview with simulated data.*
 
-**Ride controls** change intensity by one percent, pause or resume, restart the current interval, extend by a minute, skip or end. A completed or interrupted recording is recovered on the next open. Long recordings are held locally until the app can reach Crank. Reopen the app after finishing in the background so it can upload. Clearing app storage removes pending rides.
+[Get started](#can-i-ride-it-today) · [First ride](#your-first-ride) · [Create workouts](#describe-a-workout) · [Host your own](docs/rider-accounts.md) · [Development](#development)
 
-## MCP
+## Can I ride it today?
 
-Add your server’s HTTPS URL ending in `/mcp` as a remote connector in Claude or another OAuth-capable MCP client. Check the return address, approve the requested access and sign in with the same account as your phone. In Crank, open **Settings → Connected apps** to revoke a connector. Revoking a connector leaves the phone signed in.
+**Android** is the preview platform. You need a Crank account and an app built for the same server. If you’ve been invited, ask your host for the matching APK and install it on your phone. If you’re running your own instance, start with the [server and account guide](docs/rider-accounts.md), then [build the app](#development). The example server addresses are placeholders.
 
-Try asking “Make a new sweet spot workout with a ten-minute ramp, three eight-minute blocks at 90% FTP, three minutes recovery between efforts and a five-minute cooldown. Schedule it for Tuesday.”
+**iPhone and iPad** are experimental. This repository includes the iOS project for developers. There’s no public TestFlight or App Store download linked here yet. Trainer control and background recording still need testing on real Apple devices. The floating player is Android-only.
+
+**No trainer handy?** Once signed in, you can try a simulated ride. It appears in your calendar with a simulation label and stays out of Intervals.icu.
+
+## Your first ride
+
+1. **Sign in.** Choose **Get started** for a new account or **Sign in** to return. Check your FTP in Settings. Crank starts at 200 watts and uses this value to calculate your targets.
+2. **Try a short session.** Turn on **Simulated ride**, open **Library** and pick an endurance workout. Try pausing, skipping an interval and changing the intensity. End the ride and tap it in **Calendar** to see the results.
+3. **Connect your kit.** Wake your trainer, close any other app controlling it and allow Bluetooth access. Tap **Find devices**, select your trainer and add a heart-rate strap if you have one. Turn off **Simulated ride**.
+4. **Start easy.** Pick a short, low-power effort. In ERG mode the trainer adjusts resistance to hold the target. Check that the resistance follows the target and that pause works. If the resistance feels wrong, stop pedalling and end the session.
+
+I’ve ridden Crank on a Wahoo KICKR CORE. The Android app supports Bluetooth FTMS and a separate Wahoo control path for the CORE. If you try another trainer, I’d love to hear which model and firmware you used.
+
+## Plan the week
+
+Tap a day in **Calendar** to add a workout. If plans change, hold the workout until it lifts and drag it to another day. Short on time? Search **Library** by name or training zone and ride straight away. You’ll find sweet spot under Tempo and free rides under Endurance.
+
+### Describe a workout
+
+You can ask Claude or another compatible assistant to create and schedule sessions. For example, try this.
+
+> Give me a ten-minute warm-up, then three eight-minute efforts at 90% of FTP with three minutes easy between them. Finish with a five-minute cool-down. Save it as Tuesday Sweet Spot and put it in next Tuesday’s calendar.
+
+Add your host’s connector address (for example, `https://your-server.example/mcp`) to an assistant that supports remote MCP with OAuth. Sign in with the same account you use on your phone. Check the permissions before approving. The connector can read your training history and edit your library and calendar. Remove access at any time in **Settings → Connected apps**.
+
+## While you ride
+
+- Use **+** and **−** to adjust intensity in one per cent steps. You can also restart an interval, extend it by a minute or skip ahead.
+- On Android, tap the window icon beside **End** and allow Crank to display over other apps. Drag the floating player to move it. Tap the Crank notification to return.
+- Crank records locally if you lose internet access. Reopen the app after a background ride to finish syncing. Clearing app storage removes recordings waiting to upload.
+
+## After the ride
+
+Open a completed ride in **Calendar**. Tap the chart for individual readings or swipe to compare your best sustained power with the previous 90 days.
+
+To send real rides to **Intervals.icu**, copy your API key from the developer section of [Intervals.icu settings](https://intervals.icu/settings) into Crank’s **Settings**. Connecting also queues previous real rides. You can retry a failed upload from its ride summary. Keep your key private.
+
+## Development
+
+Use Node 24. The app and server have separate lockfiles. You can run the tests without a production account.
+
+### Server
+
+```sh
+cd server
+npm ci
+npm run check
+npm test
+npx wrangler deploy --dry-run
+```
+
+For a live installation, follow the [Cloudflare and OpenID Connect setup](docs/rider-accounts.md). The guide covers rider invitations, app configuration and migration from the original single-rider version.
+
+### Mobile app
+
+From the repository root, run
+
+```sh
+cd mobile
+npm ci --legacy-peer-deps
+npx tsc --noEmit
+npm test -- --runInBand
+```
+
+For a local build, configure `mobile/deployment.local.ts` using the [setup guide](docs/rider-accounts.md). Start Metro with `npm start` in the mobile directory.
+
+**Android** requires JDK 17 and Android SDK 36. Set `ANDROID_HOME`. In a second terminal, run `npm run android` from `mobile` with your device or emulator connected. For native tests and a debug APK, run `./gradlew :app:testDebugUnitTest :app:assembleDebug` from `mobile/android`. Use your own private signing credentials for release builds.
+
+**iOS** requires macOS, Xcode and CocoaPods. Run `pod install` in `mobile/ios`, then open `Crank.xcworkspace`. Select the Crank scheme, choose your signing team and a unique bundle identifier for your device, then run the app. Start with a simulated session. A simulator build alone cannot verify Bluetooth control.
+
+<details>
+<summary>MCP tools for developers</summary>
 
 * `get_training` reads FTP, sessions and completed rides. An activity id returns its lap summaries.
 * `find_workouts` searches by name. An id gets all the steps.
@@ -30,12 +98,16 @@ Try asking “Make a new sweet spot workout with a ten-minute ramp, three eight-
 
 Writes accept `preview: true` and a plan version. Supply the latest version for retry protection. Dates are YYYY-MM-DD. A leaf step has seconds and one of ftp (percent), watts, ramp (two percentages) or free (true). Add cadence as a pair of rpm values and message for a cue. Repeat groups can contain one more level of repeats. The maximum is 500 expanded steps and 12 hours per prescription. Estimated TSS and IF use the planned power profile. Free riding contributes zero to estimates.
 
-## Development
+</details>
 
-Use Node 24. Each folder has a separate lockfile. The default configuration uses placeholder hosts. Testing requires no production credentials.
+## Help improve Crank
 
-* In `server` run `npm ci`, `npm run check`, `npm test` and `npx wrangler deploy --dry-run`. The FIT runtime installer reduces the Garmin output stream reservation to fit the Worker. The OAuth integration test uses a simulated identity provider and local Cloudflare bindings.
-* In `mobile` run `npm ci --legacy-peer-deps`, `npx tsc --noEmit` and `npm test -- --runInBand`. Android uses JDK 17 and SDK 36. Set ANDROID_HOME, then in `android` run `./gradlew :app:testDebugUnitTest :app:assembleDebug`. Start Metro with `npm start` in `mobile`. Release signing reads the private keystore and password from `~/.config/crank/crank.jks` and `~/.config/crank/signing` using alias `crank`.
-* For iPad, install pods under `mobile/ios` on macOS, open Crank.xcworkspace and choose a signing team and bundle identifier. The iPad player uses a resizable app window. Verify background Bluetooth on real hardware.
+[Report a problem](https://github.com/dannybellion/crank/issues) with your phone model, OS version, trainer and what happened. Please leave out personal ride data, account details and keys. See [Contributing](CONTRIBUTING.md) for testing tips and [Security](SECURITY.md) for private reports.
 
-See [contributing](CONTRIBUTING.md) and [security](SECURITY.md). This branch is a private development preview.
+## Licence
+
+Crank’s own code is available under the [MIT licence](LICENSE). Keep the copyright and licence notice with copies and substantial portions of the code.
+
+Third-party components retain their own terms. See the font licences for [Barlow Condensed](mobile/art/barlow-condensed-OFL.txt) and [Manrope](mobile/art/manrope-OFL.txt). The server installs Garmin’s FIT SDK separately through npm. Review its [licence](https://www.npmjs.com/package/@garmin/fitsdk?activeTab=code) in `server/node_modules/@garmin/fitsdk/LICENSE.txt` before use or distribution. The installer changes the SDK’s buffer size locally. This repository does not include the SDK source.
+
+The Android wrapper scripts carry the [React Native MIT notice](docs/licenses/React-Native.txt). The Gradle wrapper JAR and Android Open Source Project text field drawable are covered by [Apache 2.0](docs/licenses/Apache-2.0.txt).
