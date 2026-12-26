@@ -2,23 +2,15 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Pressable, View, ScrollView, StyleSheet } from 'react-native';
 import Store from '@react-native-async-storage/async-storage';
 import Svg, { Path, Line, Circle } from 'react-native-svg';
-import {
-  css,
-  blue,
-  heart,
-  lime,
-  muted,
-  edge,
-  white,
-  raised,
-  T,
-} from './Edition';
+import { css, blue, heart, lime, muted, edge, white, T } from './Edition';
 import { Recording } from './calendar';
-import { SlidersHorizontal } from 'lucide-react-native';
+import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import Chart from './Chart';
 import {
   Curve,
   bestCurve,
+  decoupling,
+  efficiencyFactor,
   powerCurve,
   previousRides,
   rideSignals,
@@ -40,63 +32,206 @@ const duration = (s: number) =>
   s < 60 ? s + 's' : s % 60 ? time(s) : s / 60 + 'm';
 const watts = (w: number | null) => (w == null ? '—' : w + ' W');
 
-function useBests(
+type Past = { curve: Curve; ef: number | null };
+type PastRide = Past & { ride: Recording };
+
+function useHistory(
   { rides, ride, cacheKey, fetchRide, online }: Props,
   enabled: boolean,
 ) {
   const candidates = useMemo(() => previousRides(rides, ride), [rides, ride]);
-  const [result, set] = useState<{
-    curve: Curve;
-    count: number;
-    done: boolean;
-  }>({ curve: [], count: 0, done: false });
+  const [result, set] = useState<{ past: PastRide[]; done: boolean }>({
+    past: [],
+    done: false,
+  });
   useEffect(() => {
     if (!enabled) return;
-    set({ curve: [], count: 0, done: false });
+    set({ past: [], done: !candidates.length });
     if (!candidates.length) return;
     let cancelled = false;
     async function load() {
-      const cache = new Map<string, Curve>(
+      const cache = new Map<string, Past>(
         JSON.parse((await Store.getItem(cacheKey).catch(() => null)) || '[]'),
       );
-      const curves: Curve[] = [];
+      const past: PastRide[] = [];
       let failures = 0;
       for (const r of candidates) {
         if (cancelled) return;
-        let curve = cache.get(r.id);
-        if (curve?.length !== durations.length) {
+        let known = cache.get(r.id);
+        // Earlier versions cached the curve alone.
+        if (known?.curve?.length !== durations.length) {
           if (!r.samples && (!online || failures >= 3)) continue;
           try {
             const rows = r.samples || (await fetchRide(r.id)).samples;
             if (cancelled) return;
             if (!rows?.length) continue;
             failures = 0;
-            curve = powerCurve(rows);
-            cache.set(r.id, curve);
+            known = { curve: powerCurve(rows), ef: efficiencyFactor(rows) };
+            cache.set(r.id, known);
           } catch {
             failures++;
             continue;
           }
         }
-        curves.push(curve);
-        if (curves.length % 10 === 0)
-          set({ curve: bestCurve(curves), count: curves.length, done: false });
+        past.push({ ...known, ride: r });
+        if (past.length % 10 === 0) set({ past: [...past], done: false });
       }
       if (cancelled) return;
-      set({ curve: bestCurve(curves), count: curves.length, done: true });
+      set({ past, done: true });
       await Store.setItem(
         cacheKey,
         JSON.stringify([...cache].slice(-250)),
       ).catch(() => {});
     }
     load().catch(() => {
-      if (!cancelled) set({ curve: [], count: 0, done: true });
+      if (!cancelled) set({ past: [], done: true });
     });
     return () => {
       cancelled = true;
     };
   }, [cacheKey, candidates, enabled, fetchRide, online]);
-  return { ...result, total: candidates.length };
+  const curve = useMemo(
+    () => bestCurve(result.past.map(p => p.curve)),
+    [result.past],
+  );
+  return {
+    ...result,
+    curve,
+    count: result.past.length,
+    total: candidates.length,
+  };
+}
+
+const day = (started: number) =>
+  new Date(started).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+  });
+
+function EfficiencyTrend({
+  ride,
+  ef,
+  history,
+  width,
+}: {
+  ride: Recording;
+  ef: number;
+  history: ReturnType<typeof useHistory>;
+  width: number;
+}) {
+  const [picked, pick] = useState<string>();
+  const points = [
+    ...history.past.flatMap(p =>
+      p.ef == null ? [] : [{ ride: p.ride, ef: p.ef }],
+    ),
+    { ride, ef },
+  ].sort((a, b) => a.ride.started - b.ride.started);
+  const selected = Math.max(
+    0,
+    points.findIndex(p => p.ride.id === (picked ?? ride.id)),
+  );
+  const shown = points[selected];
+  const values = points.map(p => p.ef);
+  // Rides usually differ by a few hundredths, so zoom in on the range ridden.
+  const low = Math.floor(Math.min(...values) * 10 - 0.5) / 10,
+    high = Math.ceil(Math.max(...values) * 10 + 0.5) / 10;
+  const first = points[0].ride.started,
+    span = ride.started - first;
+  const x = (started: number) =>
+    span ? 34 + ((started - first) / span) * (width - 41) : width - 7;
+  const y = (v: number) => 119 - ((v - low) / (high - low)) * 112;
+  const missing = history.total - history.count;
+  return (
+    <View style={{ width, gap: 7 }}>
+      <View style={css.space}>
+        <T size={13} c={muted} lines={1} style={{ flexShrink: 1 }}>
+          {day(shown.ride.started)} · {shown.ride.name}
+        </T>
+        <T b c={shown.ride.id === ride.id ? lime : blue}>
+          {shown.ef.toFixed(2)}
+        </T>
+      </View>
+      <Pressable
+        accessibilityRole="adjustable"
+        accessibilityLabel="Efficiency Factor by ride"
+        accessibilityValue={{
+          text: day(shown.ride.started) + ' ' + shown.ef.toFixed(2),
+        }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={e => {
+          const step = e.nativeEvent.actionName === 'increment' ? 1 : -1;
+          pick(points[selected + step]?.ride.id ?? shown.ride.id);
+        }}
+        onPress={e => {
+          const pos = e.nativeEvent.locationX;
+          const gap = (p: typeof shown) => Math.abs(x(p.ride.started) - pos);
+          pick(points.reduce((n, p) => (gap(p) < gap(n) ? p : n)).ride.id);
+        }}
+      >
+        <View pointerEvents="none">
+          <Svg width={width} height={125}>
+            {[low, high].map(v => (
+              <Line
+                key={v}
+                x1={34}
+                x2={width}
+                y1={y(v)}
+                y2={y(v)}
+                stroke={edge}
+              />
+            ))}
+            <Path
+              d={points
+                .map(
+                  (p, i) => (i ? 'L' : 'M') + x(p.ride.started) + ' ' + y(p.ef),
+                )
+                .join(' ')}
+              stroke={blue}
+              strokeWidth={1.5}
+              strokeOpacity={0.5}
+              fill="none"
+            />
+            {points.map((p, i) => (
+              <Circle
+                key={p.ride.id}
+                cx={x(p.ride.started)}
+                cy={y(p.ef)}
+                r={i === selected ? 5 : 3.2}
+                fill={p.ride.id === ride.id ? lime : blue}
+              />
+            ))}
+          </Svg>
+          {[low, high].map(v => (
+            <T
+              key={v}
+              size={11}
+              c={muted}
+              style={{ position: 'absolute', left: 0, top: y(v) - 8 }}
+            >
+              {v.toFixed(1)}
+            </T>
+          ))}
+          <View style={{ ...css.space, paddingLeft: 34 }}>
+            <T size={11} c={muted}>
+              {span ? day(first) : ''}
+            </T>
+            <T size={11} c={muted}>
+              {day(ride.started)}
+            </T>
+          </View>
+        </View>
+      </Pressable>
+      <T size={12} c={muted}>
+        {!history.done
+          ? 'Loading earlier rides…'
+          : missing
+          ? missing + ' earlier rides couldn’t be loaded.'
+          : points.length === 1
+          ? 'No other rides with heart rate in the 90 days before this one.'
+          : 'Normalised power ÷ average heart rate over 90 days. Compare similar rides. Higher means more power for each heartbeat.'}
+      </T>
+    </View>
+  );
 }
 
 function Key({ color, name }: { color: string; name: string }) {
@@ -123,7 +258,7 @@ function PowerCurve({
   width,
 }: {
   curve: Curve;
-  history: ReturnType<typeof useBests>;
+  history: ReturnType<typeof useHistory>;
   width: number;
 }) {
   const [picked, pick] = useState<number>();
@@ -295,39 +430,44 @@ function PowerCurve({
   );
 }
 
+const divider = {
+  borderTopWidth: StyleSheet.hairlineWidth,
+  borderColor: edge,
+  paddingTop: 12,
+};
+
 export default function RideAnalysis(props: Props) {
   const { ride, np } = props;
   const { samples: rows, ftp } = ride;
   const [width, resize] = useState(0),
     [page, setPage] = useState(0),
     [load, enable] = useState(false);
-  const [mode, choose] = useState('Power + HR');
-  const [options, showOptions] = useState(false);
   const [index, inspect] = useState<number>();
   const scroller = useRef<ScrollView>(null);
-  const signals = useMemo(() => rideSignals(rows, ftp), [rows, ftp]);
+  const signals = useMemo(() => rideSignals(rows), [rows]);
   const curve = useMemo(() => powerCurve(rows), [rows]);
-  const history = useBests(props, load);
-  const ratio = mode === 'W/bpm';
-  const extra = ratio ? signals.efficiency : signals.intensity;
+  const history = useHistory(props, load);
+  const ef = useMemo(() => efficiencyFactor(rows), [rows]);
+  const [trend, showTrend] = useState(false);
+  const drift = useMemo(() => decoupling(rows), [rows]);
+  const hasHR = !!signals.meanHR;
+  const { efficiency } = signals;
   const overlay = useMemo(
     () =>
-      mode === 'Power + HR'
-        ? undefined
-        : {
-            values: extra,
-            max: extra.reduce(
+      hasHR
+        ? {
+            values: efficiency,
+            max: efficiency.reduce(
               (m, v) => (Number.isFinite(v) ? Math.max(m, v * 1.1) : m),
-              ratio ? 2 : 1.25,
+              2,
             ),
             color: violet,
-          },
-    [extra, mode, ratio],
+          }
+        : undefined,
+    [efficiency, hasHR],
   );
-  const hasHR = !!signals.meanHR;
   function go(i: number, scroll = true) {
     setPage(i);
-    showOptions(false);
     if (i === 1) enable(true);
     if (scroll) scroller.current?.scrollTo({ x: i * width, animated: true });
   }
@@ -373,60 +513,14 @@ export default function RideAnalysis(props: Props) {
                     color={violet}
                     name={
                       index != null
-                        ? Number.isFinite(extra[index])
-                          ? extra[index].toFixed(2)
+                        ? Number.isFinite(efficiency[index])
+                          ? efficiency[index].toFixed(2)
                           : '—'
-                        : ratio
-                        ? 'W/bpm'
-                        : 'IF'
+                        : 'EF'
                     }
                   />
                 )}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Chart options"
-                  accessibilityState={{ expanded: options }}
-                  hitSlop={10}
-                  onPress={() => showOptions(!options)}
-                >
-                  <SlidersHorizontal size={18} color={options ? blue : muted} />
-                </Pressable>
               </View>
-              {options && (
-                <View style={{ ...css.row, gap: 3 }}>
-                  {[
-                    hasHR ? 'Power + HR' : 'Power',
-                    'IF',
-                    ...(hasHR ? ['W/bpm'] : []),
-                  ].map((name, i) => {
-                    const option = i === 0 ? 'Power + HR' : name;
-                    return (
-                      <Pressable
-                        key={name}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: option === mode }}
-                        onPress={() => {
-                          choose(option);
-                          showOptions(false);
-                          inspect(undefined);
-                        }}
-                        style={{
-                          paddingVertical: 8,
-                          flex: i === 0 ? 1.4 : 1,
-                          alignItems: 'center',
-                          borderRadius: 10,
-                          backgroundColor:
-                            mode === option ? raised : 'transparent',
-                        }}
-                      >
-                        <T b size={13} c={mode === option ? white : muted}>
-                          {name}
-                        </T>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              )}
               <Pressable
                 accessibilityHint="Tap the chart for readings at a point in the ride."
                 accessibilityLabel="Inspect ride profile"
@@ -497,6 +591,55 @@ export default function RideAnalysis(props: Props) {
           ))}
         </View>
       </View>
+      {ef != null && (
+        <View style={[divider, { gap: 12 }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={'Efficiency Factor ' + ef.toFixed(2)}
+            accessibilityHint="Shows how it compares with earlier rides."
+            accessibilityState={{ expanded: trend }}
+            hitSlop={8}
+            onPress={() => {
+              enable(true);
+              showTrend(!trend);
+            }}
+            style={css.space}
+          >
+            <T c={muted}>Efficiency Factor</T>
+            <View style={{ ...css.row, gap: 6 }}>
+              <T b size={16} c={blue}>
+                {ef.toFixed(2)}
+              </T>
+              {trend ? (
+                <ChevronUp size={18} color={blue} />
+              ) : (
+                <ChevronDown size={18} color={blue} />
+              )}
+            </View>
+          </Pressable>
+          {trend && width > 0 && (
+            <EfficiencyTrend
+              ride={ride}
+              ef={ef}
+              history={history}
+              width={width}
+            />
+          )}
+        </View>
+      )}
+      {drift != null && (
+        <View style={[css.space, divider]}>
+          <View style={{ gap: 2 }}>
+            <T c={muted}>Aerobic decoupling</T>
+            <T size={12} c={muted}>
+              EF lost from first to second half
+            </T>
+          </View>
+          <T b size={16}>
+            {(Math.round(drift * 10) / 10 || 0).toFixed(1)}%
+          </T>
+        </View>
+      )}
       {[
         ['Normalised power', Math.round(np) + ' W'],
         ['Intensity Factor', (np / ftp).toFixed(2)],
@@ -516,17 +659,7 @@ export default function RideAnalysis(props: Props) {
             ]
           : []),
       ].map(([name, value]) => (
-        <View
-          key={name}
-          style={[
-            css.space,
-            {
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderColor: edge,
-              paddingTop: 12,
-            },
-          ]}
-        >
+        <View key={name} style={[css.space, divider]}>
           <T c={muted}>{name}</T>
           <T b size={16}>
             {value}

@@ -51,7 +51,7 @@ type Props = {
   accent?: string;
   mini?: boolean;
 };
-export default function Chart({
+function Chart({
   w,
   f,
   height = 94,
@@ -252,3 +252,5 @@ export default function Chart({
     </Svg>
   );
 }
+
+export default React.memo(Chart);

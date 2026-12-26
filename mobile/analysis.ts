@@ -1,23 +1,18 @@
+import { rideMetrics } from './calendar';
 import type { Recording } from './calendar';
 
 // Samples are per active second. Don't count time with no strap as zero bpm.
-export function rideSignals(rows: number[][], ftp: number) {
-  let watts = 0,
-    beats = 0,
-    fourth = 0,
+export function rideSignals(rows: number[][]) {
+  let beats = 0,
     count = 0,
     sum = 0,
     peak = 0,
     energy = 0,
     start = 0;
-  const efficiency: number[] = [],
-    intensity: number[] = [];
+  const efficiency: number[] = [];
   let activeWatts = 0;
   for (let i = 0; i < rows.length; i++) {
     const [, power, , hr] = rows[i];
-    watts += power - (i >= 30 ? rows[i - 30][1] : 0);
-    fourth += (watts / Math.min(30, i + 1)) ** 4;
-    intensity.push((fourth / (i + 1)) ** 0.25 / ftp);
     energy += power;
     if (!hr || (i && rows[i][0] - rows[i - 1][0] > 1)) {
       start = i;
@@ -40,12 +35,34 @@ export function rideSignals(rows: number[][], ftp: number) {
     efficiency.push(activeWatts / beats);
   }
   return {
-    intensity,
     efficiency,
     meanHR: count ? Math.round(sum / count) : 0,
     peak,
     work: Math.round(energy / 1000),
   };
+}
+
+// Efficiency Factor. Normalised power divided by average heart rate.
+// A strap that dropped out for much of the ride would make the two incomparable.
+export function efficiencyFactor(rows: number[][]) {
+  let beats = 0,
+    count = 0;
+  for (const [, , , hr] of rows)
+    if (hr) {
+      beats += hr;
+      count++;
+    }
+  if (!count || count < rows.length * 0.8) return null;
+  return rideMetrics(rows, 1).np / (beats / count);
+}
+
+// Aerobic decoupling (Pw:HR). The percentage of Efficiency Factor lost in the
+// second half. Negative when the second half was the more efficient one.
+export function decoupling(rows: number[][]) {
+  const half = Math.floor(rows.length / 2);
+  const first = efficiencyFactor(rows.slice(0, half)),
+    second = efficiencyFactor(rows.slice(half));
+  return first && second != null ? (1 - second / first) * 100 : null;
 }
 
 export const durations = [

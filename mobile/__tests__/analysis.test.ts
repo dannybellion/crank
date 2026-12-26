@@ -1,11 +1,12 @@
 import {
   powerCurve,
   bestCurve,
+  decoupling,
+  efficiencyFactor,
   previousRides,
   rideSignals,
   durations,
 } from '../analysis';
-import { rideMetrics } from '../calendar';
 
 it('compares rolling average watts at matching durations without spanning a pause', () => {
   const rows = [80, 230, 220, 180, 260, 270].map((w, i) => [
@@ -53,15 +54,14 @@ it('uses the 90 days before the selected ride without simulations or duplicate I
   }));
   expect(previousRides(days, ride).map(r => r.id)).toEqual(['-90', '-2']);
 });
-it('keeps cumulative IF distinct from 30s W/bpm and excludes missing HR', () => {
+it('averages W/bpm over 30s and excludes missing HR', () => {
   const rows = Array.from({ length: 60 }, (_, i) => [
     i,
     i === 0 ? 300 : 150,
     90,
     i === 40 ? 0 : i < 41 ? 100 : 150,
   ]);
-  const r = rideSignals(rows, 250);
-  expect(r.intensity[59]).toBeCloseTo(rideMetrics(rows, 250).np / 250, 8);
+  const r = rideSignals(rows);
   expect(r.efficiency[29]).toBeCloseTo(1.55);
   expect(r.efficiency[30]).toBe(1.5);
   expect(r.efficiency[40]).toBeNaN();
@@ -69,4 +69,24 @@ it('keeps cumulative IF distinct from 30s W/bpm and excludes missing HR', () => 
   expect(r.meanHR).toBe(116);
   expect(r.peak).toBe(150);
   expect(r.work).toBe(9);
+});
+it('divides normalised power by average heart rate only when the strap covered the ride', () => {
+  const rows = (missing: number) =>
+    Array.from({ length: 100 }, (_, i) => [i, 195, 90, i < missing ? 0 : 130]);
+  expect(efficiencyFactor(rows(0))).toBeCloseTo(1.5);
+  expect(efficiencyFactor(rows(20))).toBeCloseTo(1.5);
+  expect(efficiencyFactor(rows(21))).toBeNull();
+  expect(efficiencyFactor(rows(100))).toBeNull();
+});
+it('reports the share of Efficiency Factor lost in the second half', () => {
+  const ride = (first: number, second: number) =>
+    Array.from({ length: 200 }, (_, i) => [
+      i,
+      180,
+      90,
+      i < 100 ? first : second,
+    ]);
+  expect(decoupling(ride(120, 150))).toBeCloseTo(20);
+  expect(decoupling(ride(150, 120))).toBeCloseTo(-25);
+  expect(decoupling(ride(120, 0))).toBeNull();
 });

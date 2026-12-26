@@ -153,11 +153,13 @@ class RideService : Service() {
     var overlayFailed = false
     var pane: LinearLayout? = null
     var ending = false
-    lateinit var line: LinearLayout
-    lateinit var wattsLabel: TextView
+    lateinit var powerLabel: TextView
     lateinit var remainingLabel: TextView
-    lateinit var sub: TextView
-    lateinit var toggle: Button
+    lateinit var heartLabel: TextView
+    lateinit var targetLabel: TextView
+    lateinit var rpmLabel: TextView
+    lateinit var percentLabel: TextView
+    lateinit var graph: MiniGraph
     lateinit var config: JSONObject
     lateinit var steps: JSONArray
     var bike: Bike? = null
@@ -179,12 +181,16 @@ class RideService : Service() {
     var tone: ToneGenerator? = null
     val trace = mutableListOf<Int>()
     val heartTrace = mutableListOf<Int>()
+    val targetTrace = mutableListOf<Int>()
     val edits = JSONArray()
     val log by lazy { File(filesDir, "samples") }
 
     fun step() = steps.getJSONObject(index)
 
     fun duration() = step().getInt("seconds")
+
+    val appIntent
+        get() = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun state(traceFrom: Int) =
         JSONObject()
@@ -226,7 +232,7 @@ class RideService : Service() {
             PendingIntent.getActivity(
                 this,
                 0,
-                Intent(this, MainActivity::class.java),
+                appIntent,
                 PendingIntent.FLAG_IMMUTABLE,
             )
         startForeground(
@@ -324,24 +330,39 @@ class RideService : Service() {
             return
         }
         update()
+        overlay()
     }
 
-    fun update(position: Int = at) {
-        val s = step()
+    // Watts planned for a second counted from the start of the current interval.
+    // Runs on into later intervals. Null after the workout ends.
+    fun targetAt(position: Int): Int? {
+        var i = index
+        var second = position
+        while (second >= steps.getJSONObject(i).getInt("seconds")) {
+            second -= steps.getJSONObject(i).getInt("seconds")
+            if (++i >= steps.length()) return null
+        }
+        val s = steps.getJSONObject(i)
+        if (s.optBoolean("free")) return 0
         val ramp = s.optJSONArray("ramp")
         val pct =
             if (ramp == null) s.optDouble("ftp", 0.0)
             else
                 ramp.getDouble(0) +
-                    (ramp.getDouble(1) - ramp.getDouble(0)) * minOf(position, duration() - 1) /
-                        maxOf(1, duration() - 1)
-        watts =
-            if (paused || s.optBoolean("free")) 0
-            else
-                Math.round(s.optDouble("watts", config.getInt("ftp") * pct / 100) * percent / 100)
-                    .toInt()
-                    .coerceIn(1, 1500)
-        bike?.tick(watts)
+                    (ramp.getDouble(1) - ramp.getDouble(0)) * second /
+                        maxOf(1, s.getInt("seconds") - 1)
+        return Math.round(s.optDouble("watts", config.getInt("ftp") * pct / 100) * percent / 100)
+            .toInt()
+            .coerceIn(1, 1500)
+    }
+
+    fun update() {
+        // `at` moves on as soon as a second is recorded, so step back to the one being ridden.
+        val position =
+            (if (SystemClock.elapsedRealtime() < next) at - 1 else at).coerceIn(0, duration() - 1)
+        watts = if (paused) 0 else targetAt(position)!!
+        // A KICKR CORE takes one to two seconds to reach a new target. Ask a second early.
+        bike?.tick(if (paused) 0 else targetAt(position + 1) ?: watts)
         strap?.tick(0)
         if (sim) {
             power = if (paused) 0 else (if (watts == 0) 120 else watts) + (-4..4).random()
@@ -354,7 +375,7 @@ class RideService : Service() {
         object : Runnable {
             override fun run() {
                 val now = SystemClock.elapsedRealtime()
-                update(if (now < next) maxOf(0, at - 1) else at)
+                update()
                 if (!paused && (sim || bike?.ready == true) && now >= next) {
                     if (origin == 0L) {
                         origin = now
@@ -380,6 +401,7 @@ class RideService : Service() {
                     log.appendText("[${(now-origin+500)/1000},$power,$rpm,$hr,$watts,$lap]\n")
                     trace.add(power)
                     heartTrace.add(hr)
+                    targetTrace.add(watts)
                     at++
                     elapsed++
                     next = if (next == 0L || now - next > 1200) now + 1000 else next + 1000
@@ -423,77 +445,99 @@ class RideService : Service() {
                 }
             panel.elevation = dp(7).toFloat()
             panel.setPadding(dp(14), dp(9), dp(14), dp(11))
-            line = LinearLayout(this)
-            val face = Typeface.createFromAsset(assets, "fonts/BarlowCondensed-Bold.ttf")
-            fun reading(color: Int) =
-                TextView(this).apply {
-                    typeface = face
-                    setTextColor(color)
-                    textSize = 33f
-                    setSingleLine(true)
-                    includeFontPadding = false
-                    line.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
-                }
-            wattsLabel = reading(Color.rgb(213, 246, 138))
-            remainingLabel = reading(Color.WHITE).apply { gravity = Gravity.END }
-            panel.addView(line, LinearLayout.LayoutParams(dp(238), -2))
-            sub =
-                TextView(this).apply {
-                    typeface = Typeface.createFromAsset(assets, "fonts/Manrope-Medium.ttf")
-                    textSize = 11.5f
-                    setTextColor(Color.rgb(180, 192, 211))
-                    setPadding(0, dp(3), 0, dp(10))
-                    gravity = Gravity.CENTER
-                }
-            panel.addView(sub)
-            var x = 0f
-            var y = 0f
-            line.setOnTouchListener { _, e ->
-                if (e.action == MotionEvent.ACTION_DOWN) {
-                    x = e.rawX - params.x
-                    y = e.rawY - params.y
-                }
-                if (e.action == MotionEvent.ACTION_MOVE) {
-                    params.x = (e.rawX - x).toInt()
-                    params.y = (e.rawY - y).toInt()
-                    runCatching { wm.updateViewLayout(panel, params) }.onFailure {
-                        hideOverlay()
-                        overlayFailed = true
+            val numbers = Typeface.createFromAsset(assets, "fonts/BarlowCondensed-Bold.ttf")
+            val details = Typeface.createFromAsset(assets, "fonts/Manrope-Medium.ttf")
+            // Fixed sizes, like the ride screen, so three readings always fit side by side.
+            fun readings(face: Typeface, size: Float, vararg colors: Int): List<TextView> {
+                val row = LinearLayout(this)
+                panel.addView(row, LinearLayout.LayoutParams(dp(238), -2))
+                return colors.mapIndexed { i, color ->
+                    TextView(this).apply {
+                        typeface = face
+                        setTextColor(color)
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, size)
+                        setSingleLine(true)
+                        includeFontPadding = false
+                        gravity = listOf(Gravity.START, Gravity.CENTER, Gravity.END)[i]
+                        row.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
                     }
+                }
+            }
+            val top =
+                readings(
+                    numbers,
+                    27f,
+                    Color.rgb(213, 246, 138),
+                    Color.WHITE,
+                    Color.rgb(255, 136, 126),
+                )
+            powerLabel = top[0]
+            remainingLabel = top[1]
+            heartLabel = top[2]
+            val grey = Color.rgb(180, 192, 211)
+            val below = readings(details, 12.5f, Color.rgb(155, 191, 255), grey, grey)
+            targetLabel = below[0]
+            rpmLabel = below[1]
+            percentLabel = below[2]
+
+            // Drag to move. A tap anywhere outside the buttons returns to the ride.
+            val slop = ViewConfiguration.get(this).scaledTouchSlop
+            var downX = 0f
+            var downY = 0f
+            var fromX = 0
+            var fromY = 0
+            var dragging = false
+            panel.setOnClickListener { startActivity(appIntent) }
+            panel.setOnTouchListener { _, e ->
+                val dx = e.rawX - downX
+                val dy = e.rawY - downY
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = e.rawX
+                        downY = e.rawY
+                        fromX = params.x
+                        fromY = params.y
+                        dragging = false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (maxOf(Math.abs(dx), Math.abs(dy)) > slop) dragging = true
+                        if (dragging) {
+                            params.x = fromX + dx.toInt()
+                            params.y = fromY + dy.toInt()
+                            runCatching { wm.updateViewLayout(panel, params) }.onFailure {
+                                hideOverlay()
+                                overlayFailed = true
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_UP -> if (!dragging) panel.performClick()
                 }
                 true
             }
             val row = LinearLayout(this)
-            panel.addView(row)
-            for ((label, op) in listOf("−" to "minus", "Ⅱ" to "pause", "+" to "plus")) {
+            row.setPadding(0, dp(9), 0, 0)
+            panel.addView(row, LinearLayout.LayoutParams(dp(238), -2))
+            fun button(label: String, op: String, description: String) {
                 val b = Button(this)
                 b.text = label
                 b.background =
                     android.graphics.drawable.GradientDrawable().apply {
-                        setColor(
-                            if (op == "pause") Color.rgb(162, 196, 255) else Color.rgb(39, 44, 53)
-                        )
+                        setColor(Color.rgb(39, 44, 53))
                         cornerRadius = dp(12).toFloat()
                     }
-                b.setTextColor(
-                    if (op == "pause") Color.rgb(17, 36, 64) else Color.rgb(211, 216, 224)
-                )
+                b.setTextColor(Color.rgb(211, 216, 224))
                 b.textSize = 18f
-                b.contentDescription =
-                    when (op) {
-                        "minus" -> "Decrease intensity"
-                        "plus" -> "Increase intensity"
-                        else -> "Pause or resume"
-                    }
+                b.contentDescription = description
                 b.setOnClickListener { action(op) }
-                row.addView(
-                    b,
-                    LinearLayout.LayoutParams(dp(if (op == "pause") 94 else 63), dp(43)).apply {
-                        setMargins(dp(3), 0, dp(3), 0)
-                    },
-                )
-                if (op == "pause") toggle = b
+                row.addView(b, LinearLayout.LayoutParams(dp(60), dp(43)))
             }
+            button("−", "minus", "Decrease intensity")
+            graph = MiniGraph(this)
+            row.addView(
+                graph,
+                LinearLayout.LayoutParams(0, dp(43), 1f).apply { setMargins(dp(8), 0, dp(8), 0) },
+            )
+            button("+", "plus", "Increase intensity")
             runCatching {
                 wm.addView(panel, params)
                 pane = panel
@@ -503,13 +547,19 @@ class RideService : Service() {
             }
         }
         val t = maxOf(0, duration() - at)
-        wattsLabel.text = "$power W"
+        fun reading(value: Any, unit: String) =
+            android.text.SpannableString("$value $unit").apply {
+                setSpan(android.text.style.RelativeSizeSpan(0.55f), length - unit.length, length, 0)
+            }
+        powerLabel.text = reading(power, "W")
         remainingLabel.text = "%02d:%02d".format(t / 60, t % 60)
-        sub.text =
-            if (paused) "Paused   ·   $percent%"
-            else "→ $watts W    ·    $rpm rpm    ·    $hr bpm    ·    $percent%"
-        toggle.isEnabled = sim || bike?.ready == true
-        toggle.text = if (!toggle.isEnabled) "…" else if (paused) "▶" else "Ⅱ"
+        heartLabel.text = reading(if (hr > 0) hr else "—", "bpm")
+        targetLabel.text = if (watts > 0) "→ $watts W" else "→ —"
+        rpmLabel.text = "$rpm rpm"
+        percentLabel.text = "$percent%"
+        graph.status =
+            if (!sim && bike?.ready != true) "Connecting…" else if (paused) "Paused" else ""
+        graph.refresh()
     }
 
     fun finish() {
