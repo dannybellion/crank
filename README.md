@@ -18,7 +18,7 @@ Crank is a free indoor cycling app I built for my own training. Most evenings I 
 
 **On iPhone, iPad or Android** you can [try Crank in a browser](https://veloracycling.com/tools/crank) right now. Choose a workout, adjust the intensity and skip ahead. The browser demo uses simulated readings and doesn’t connect to a trainer.
 
-**Android** — [get the standalone preview](https://github.com/dannybellion/crank/releases/tag/v1.6.1-preview.1). Download `Crank-1.6.1-standalone.apk` to your phone and open it to install. No account needed. It starts in simulation mode and includes three workouts. Training history stays on this device. Uninstalling or clearing app storage deletes it.
+**Android** — [get the standalone preview](https://github.com/dannybellion/crank/releases/tag/v1.7.0-preview.1). Download `Crank-1.7.0-standalone.apk` to your phone and open it to install. No account needed. It starts in simulation mode and includes three workouts. Training history stays on this device. Uninstalling or clearing app storage deletes it.
 
 **iPhone and iPad** — the native app is experimental. There’s no public TestFlight link yet. Trainer control and background recording still need testing on Apple hardware. The floating player is Android-only.
 
@@ -48,12 +48,12 @@ Add your host’s connector address (for example, `https://your-server.example/m
 ## While you ride
 
 - Use **+** and **−** to adjust intensity in one per cent steps. You can also restart an interval, extend it by a minute or skip ahead.
-- On Android, tap the window icon beside **End** and allow Crank to display over other apps. Drag the floating player to move it. Tap the Crank notification to return.
+- On Android, tap the window icon beside **End** and allow Crank to display over other apps. Drag the floating player to move it. Tap it to return to your ride, where you can pause.
 - Crank records locally if you lose internet access. Reopen the app after a background ride to finish syncing. Clearing app storage removes recordings waiting to upload.
 
 ## After the ride
 
-Open a completed ride in **Calendar**. Tap the chart for individual readings or swipe to compare your best sustained power with the previous 90 days.
+Open a completed ride in **Calendar**. Tap the chart for individual readings or swipe to compare your best sustained power with the previous 90 days. If you wore a heart-rate strap, tap **Efficiency Factor** to see normalised power divided by average heart rate for each ride. **Aerobic decoupling** is how much of it you lost between the first and second half.
 
 In a hosted build, to send real rides to **Intervals.icu**, copy your API key from the developer section of [Intervals.icu settings](https://intervals.icu/settings) into Crank’s **Settings**. Connecting also queues previous real rides. You can retry a failed upload from its ride summary. Keep your key private.
 

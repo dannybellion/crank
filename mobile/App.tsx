@@ -164,12 +164,14 @@ async function permissions() {
 const notify = (e: any) => Alert.alert('Crank', e.message ?? String(e));
 function Player({
   r,
+  update,
   allowed,
   setMini,
   bluetooth,
 }: {
   bluetooth: () => void;
   r: any;
+  update: () => void;
   allowed: boolean;
   setMini: (enabled: boolean) => void;
 }) {
@@ -222,7 +224,11 @@ function Player({
     .reduce((a: number, i: any) => a + i.seconds, 0);
   const total = r.steps.reduce((a: number, i: any) => a + i.seconds, 0);
   const progress = before + r.at;
-  const act = (op: string) => () => call(op).catch(notify);
+  const act = (op: string) => () => call(op).then(update).catch(notify);
+  const workout = useMemo(
+    () => ({ id: '', name: '', steps: r.steps }),
+    [r.steps],
+  );
   const confirm = () =>
     Alert.alert('Finish ride?', 'Save the recording up to this point.', [
       { text: 'Keep riding' },
@@ -544,7 +550,7 @@ function Player({
       </View>
       <View style={{ gap: 7 }}>
         <Chart
-          w={r}
+          w={workout}
           f={r.ftp}
           height={
             small
@@ -715,6 +721,7 @@ function Home({
         .then(r => setOverlayAllowed(!!r.allowed))
         .catch(() => setOverlayAllowed(false));
   }
+  const pollRide = useRef(() => {});
   const saving = useRef(false),
     refreshing = useRef(false);
   const currentOptions = useRef(opts);
@@ -840,13 +847,29 @@ function Home({
     }, 60000);
     let trace: number[] = [],
       heartTrace: number[] = [];
-    let polling = false;
-    const poll = setInterval(async () => {
+    let polling = false,
+      again = false,
+      last = '',
+      steps: any,
+      edits: any;
+    // Reuse equal lists so the chart only redraws when the ride moves on.
+    const keep = (old: any, value: any) =>
+      JSON.stringify(old) === JSON.stringify(value) ? old : value;
+    async function readRide() {
       if (saving.current || polling) return;
       polling = true;
+      again = false;
       try {
-        const r = await call('state', { traceFrom: trace.length });
+        const raw = await NativeModules.Ride.call(
+          'state',
+          JSON.stringify({ traceFrom: trace.length }),
+        );
+        if (raw === last) return;
+        last = raw;
+        const r = JSON.parse(raw);
         if (r.active) {
+          r.steps = steps = keep(steps, r.steps);
+          r.edits = edits = keep(edits, r.edits);
           if (r.trace?.length) trace = trace.concat(r.trace);
           if (r.heartTrace?.length)
             heartTrace = heartTrace.concat(r.heartTrace);
@@ -880,8 +903,15 @@ function Home({
         }
       } finally {
         polling = false;
+        // A control was pressed while the previous reading was on its way.
+        if (again) readRide();
       }
-    }, 500);
+    }
+    pollRide.current = () => {
+      again = true;
+      readRide();
+    };
+    const poll = setInterval(readRide, 250);
     return () => {
       clearInterval(poll);
       clearInterval(sync);
@@ -1221,6 +1251,7 @@ function Home({
       <>
         <Player
           r={live}
+          update={() => pollRide.current()}
           allowed={overlayAllowed}
           setMini={setMini}
           bluetooth={() => setPairing(true)}

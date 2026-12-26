@@ -215,6 +215,32 @@ it('shows a plain interval count, preserves real cues and sends the right ride a
   expect(texts()).not.toContain('Stay seated');
 });
 
+it('shows a new target as soon as an intensity change is sent', async () => {
+  const ride = {
+    active: true,
+    index: 0,
+    steps: [{ seconds: 120, ftp: 70 }],
+    at: 10,
+    elapsed: 10,
+    ftp: 200,
+    percent: 100,
+    target: 140,
+    power: 139,
+    name: 'Zone 2',
+  };
+  NativeModules.Ride.call = jest.fn(async (op: string) => {
+    if (op === 'plus') Object.assign(ride, { percent: 101, target: 141 });
+    return JSON.stringify(op === 'state' ? ride : {});
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+  });
+  expect(texts()).toContain(140);
+  // No timers run here, so the reading has to come from the press itself.
+  await press(button('Raise intensity')!);
+  expect(texts()).toContain(141);
+});
+
 it('keeps the warm-up and reaches the cursor after 31:51 and 50:00, including a background gap', async () => {
   const ride = {
     active: true,
@@ -506,17 +532,9 @@ it('opens a planned workout and a recorded ride straight from the same calendar 
       .props.onLayout({ nativeEvent: { layout: { width: 354 } } });
   });
   expect(texts()).not.toContain('Tap the chart for readings at any point.');
-  expect(texts()).not.toContain('Power + HR');
-  await press(button('Chart options')!);
-  expect(texts()).toContain('W/bpm');
-  const mode = analysis.findAll(
-    n =>
-      n.props.onPress &&
-      n.findAllByType(Text).some(t => t.props.children === 'IF'),
-  )[0];
-  await press(mode);
-  expect(texts()).toContain('IF');
-  expect(texts()).not.toContain('Power + HR');
+  expect(button('Chart options')).toBeUndefined();
+  for (const name of ['Power', 'Target', 'Heart rate', 'EF'])
+    expect(texts()).toContain(name);
   expect(button('Power curve')).toBeDefined();
   await press(button('Done')!);
   await press(button('Plan for ' + pretty(now))!);
@@ -883,7 +901,7 @@ it('loads past power only on the curve page and reuses the per-rider cache offli
     });
     expect(fetchRide).toHaveBeenCalledTimes(online ? 0 : 1);
     expect(
-      panel.root.findAllByType(Text).some(t => t.props.children === 'W/bpm'),
+      panel.root.findAllByType(Text).some(t => t.props.children === 'EF'),
     ).toBe(false);
     await act(async () => {
       panel.root
@@ -900,4 +918,53 @@ it('loads past power only on the curve page and reuses the per-rider cache offli
     ).toBe(true);
     await act(async () => panel.unmount());
   }
+});
+
+it('opens Efficiency Factor across earlier rides from the ride summary', async () => {
+  const started = Date.UTC(2026, 11, 20, 12);
+  const at = (id: string, days: number, watts: number) => ({
+    id,
+    name: id,
+    started: started - days * 86400000,
+    ftp: 220,
+    seconds: 40,
+    status: 'Synced',
+    samples: Array.from({ length: 40 }, (_, i) => [i, watts, 90, 100, 150, 0]),
+  });
+  const ride = at('Today', 0, 160);
+  const earlier = at('Tempo', 7, 140);
+  const cacheKey = prefix + 'powerCurves';
+  // A cache written before Efficiency Factor existed holds bare curves.
+  await Store.setItem(cacheKey, JSON.stringify([['Tempo', [140]]]));
+  let panel!: ReactTestRenderer;
+  await act(async () => {
+    panel = create(
+      <RideAnalysis
+        ride={ride}
+        rides={[{ ...earlier, samples: undefined }, ride]}
+        fetchRide={async () => earlier}
+        cacheKey={cacheKey}
+        np={160}
+        online
+      />,
+    );
+  });
+  await act(async () => {
+    panel.root
+      .findAllByType(View)
+      .find(v => v.props.onLayout)!
+      .props.onLayout({ nativeEvent: { layout: { width: 354 } } });
+  });
+  const find = (label: string) =>
+    panel.root
+      .findAllByProps({ accessibilityLabel: label })
+      .find(n => n.props.onPress)!;
+  await press(find('Efficiency Factor 1.60'));
+  const chart = () => find('Efficiency Factor by ride');
+  expect(chart().props.accessibilityValue.text).toBe('20 Dec 1.60');
+  await act(async () => {
+    chart().props.onPress({ nativeEvent: { locationX: 30 } });
+  });
+  expect(chart().props.accessibilityValue.text).toBe('13 Dec 1.40');
+  await act(async () => panel.unmount());
 });
