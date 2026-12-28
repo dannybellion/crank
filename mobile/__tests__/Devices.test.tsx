@@ -106,7 +106,15 @@ beforeEach(async () => {
     app = create(<App />);
   });
 });
+// Text outside a <Text> closes the app in release builds, but not in tests.
+function strayText(node: any, inside = false): string[] {
+  if (node == null) return [];
+  if (typeof node === 'string') return inside ? [] : [node];
+  if (Array.isArray(node)) return node.flatMap(n => strayText(n, inside));
+  return strayText(node.children, inside || node.type === 'Text');
+}
 afterEach(async () => {
+  expect(strayText(app.toJSON())).toEqual([]);
   await act(async () => app.unmount());
   globalThis.fetch = originalFetch;
   jest.useRealTimers();
@@ -547,12 +555,12 @@ it('opens a planned workout and a recorded ride straight from the same calendar 
   });
   expect(texts()).not.toContain('Tap the chart for readings at any point.');
   expect(button('Chart options')).toBeUndefined();
-  for (const name of ['Power', 'Target', 'Heart rate', 'EF'])
+  for (const name of ['Power', 'Target', 'Heart rate', 'Efficiency'])
     expect(texts()).toContain(name);
   expect(button('Power curve')).toBeDefined();
   // The card shows a few numbers at rest and opens to all of them.
   expect(button('Ride stats')!.props.accessibilityState.expanded).toBe(false);
-  expect(texts()).toContain('EF');
+  expect(texts()).toContain('Efficiency');
   await press(button('Ride stats')!);
   expect(button('Ride stats')!.props.accessibilityState.expanded).toBe(true);
   await press(button('Back to calendar')!);
@@ -914,7 +922,9 @@ it('loads past power only on the curve page and reuses the per-rider cache offli
     });
     expect(fetchRide).toHaveBeenCalledTimes(online ? 0 : 1);
     expect(
-      panel.root.findAllByType(Text).some(t => t.props.children === 'EF'),
+      panel.root
+        .findAllByType(Text)
+        .some(t => t.props.children === 'Efficiency'),
     ).toBe(false);
     await act(async () => {
       panel.root
@@ -933,7 +943,7 @@ it('loads past power only on the curve page and reuses the per-rider cache offli
   }
 });
 
-it('opens Efficiency Factor across earlier rides from the ride summary', async () => {
+it('opens efficiency across earlier rides from the ride summary', async () => {
   const started = Date.UTC(2026, 11, 20, 12);
   const at = (id: string, days: number, watts: number) => ({
     id,
@@ -947,7 +957,7 @@ it('opens Efficiency Factor across earlier rides from the ride summary', async (
   const ride = at('Today', 0, 160);
   const earlier = at('Tempo', 7, 140);
   const cacheKey = prefix + 'powerCurves';
-  // A cache written before Efficiency Factor existed holds bare curves.
+  // A cache written before efficiency existed holds bare curves.
   await Store.setItem(cacheKey, JSON.stringify([['Tempo', [140]]]));
   let panel!: ReactTestRenderer;
   await act(async () => {
@@ -972,13 +982,13 @@ it('opens Efficiency Factor across earlier rides from the ride summary', async (
     panel.root
       .findAllByProps({ accessibilityLabel: label })
       .find(n => n.props.onPress)!;
-  await press(find('Efficiency Factor 1.60'));
-  const chart = () => find('Efficiency Factor by ride');
-  expect(chart().props.accessibilityValue.text).toBe('20 Dec 1.60');
+  await press(find('Efficiency 2.29'));
+  const chart = () => find('Efficiency by ride');
+  expect(chart().props.accessibilityValue.text).toBe('20 Dec 2.29');
   await act(async () => {
     chart().props.onPress({ nativeEvent: { locationX: 30 } });
   });
-  expect(chart().props.accessibilityValue.text).toBe('13 Dec 1.40');
+  expect(chart().props.accessibilityValue.text).toBe('13 Dec 2.00');
   await act(async () => panel.unmount());
 });
 

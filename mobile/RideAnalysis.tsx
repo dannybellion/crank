@@ -22,7 +22,7 @@ import {
   Curve,
   bestCurve,
   decoupling,
-  efficiencyFactor,
+  rideEfficiency,
   powerCurve,
   previousRides,
   rideSignals,
@@ -44,7 +44,7 @@ const duration = (s: number) =>
   s < 60 ? s + 's' : s % 60 ? time(s) : s / 60 + 'm';
 const watts = (w: number | null) => (w == null ? '—' : w + ' W');
 
-type Past = { curve: Curve; ef: number | null };
+type Past = { curve: Curve; efficiency: number | null };
 type PastRide = Past & { ride: Recording };
 
 function useHistory(
@@ -70,15 +70,21 @@ function useHistory(
       for (const r of candidates) {
         if (cancelled) return;
         let known = cache.get(r.id);
-        // Earlier versions cached the curve alone.
-        if (known?.curve?.length !== durations.length) {
+        // Versions before 1.10 cached the curve alone, or a plain ratio as `ef`.
+        if (
+          known?.curve?.length !== durations.length ||
+          known.efficiency === undefined
+        ) {
           if (!r.samples && (!online || failures >= 3)) continue;
           try {
             const rows = r.samples || (await fetchRide(r.id)).samples;
             if (cancelled) return;
             if (!rows?.length) continue;
             failures = 0;
-            known = { curve: powerCurve(rows), ef: efficiencyFactor(rows) };
+            known = {
+              curve: powerCurve(rows),
+              efficiency: rideEfficiency(rows),
+            };
             cache.set(r.id, known);
           } catch {
             failures++;
@@ -134,7 +140,7 @@ function EfficiencyTrend({
   const [picked, pick] = useState<string>();
   const points = [
     ...history.past.flatMap(p =>
-      p.ef == null ? [] : [{ ride: p.ride, ef: p.ef }],
+      p.efficiency == null ? [] : [{ ride: p.ride, ef: p.efficiency }],
     ),
     { ride, ef },
   ].sort((a, b) => a.ride.started - b.ride.started);
@@ -165,7 +171,7 @@ function EfficiencyTrend({
       </View>
       <Pressable
         accessibilityRole="adjustable"
-        accessibilityLabel="Efficiency Factor by ride"
+        accessibilityLabel="Efficiency by ride"
         accessibilityValue={{
           text: day(shown.ride.started) + ' ' + shown.ef.toFixed(2),
         }}
@@ -240,7 +246,7 @@ function EfficiencyTrend({
           ? missing + ' earlier rides couldn’t be loaded.'
           : points.length === 1
           ? 'No other rides with heart rate in the 90 days before this one.'
-          : 'Normalised power ÷ average heart rate over 90 days. Compare similar rides. Higher means more power for each heartbeat.'}
+          : 'Normalised power ÷ heart rate over 90 days, adjusted so easy and hard rides compare. Higher means more power for each heartbeat.'}
       </T>
     </View>
   );
@@ -461,7 +467,7 @@ export default function RideAnalysis(props: Props) {
   const signals = useMemo(() => rideSignals(rows), [rows]);
   const curve = useMemo(() => powerCurve(rows), [rows]);
   const history = useHistory(props, load);
-  const ef = useMemo(() => efficiencyFactor(rows), [rows]);
+  const ef = useMemo(() => rideEfficiency(rows), [rows]);
   const [trend, showTrend] = useState(false);
   const drift = useMemo(() => decoupling(rows), [rows]);
   const hasHR = !!signals.meanHR;
@@ -505,7 +511,7 @@ export default function RideAnalysis(props: Props) {
   const lost =
     drift == null ? '' : (Math.round(drift * 10) / 10 || 0).toFixed(1) + '%';
   const glance = [
-    ...(ef == null ? [] : [['EF', ef.toFixed(2)]]),
+    ...(ef == null ? [] : [['Efficiency', ef.toFixed(2)]]),
     ...(lost ? [['Decoupling', lost]] : []),
     ['Norm. power', stats[0][1]],
     ['Intensity', stats[1][1]],
@@ -562,7 +568,7 @@ export default function RideAnalysis(props: Props) {
                               ? Number.isFinite(efficiency[index])
                                 ? efficiency[index].toFixed(2)
                                 : '—'
-                              : 'EF'
+                              : 'Efficiency'
                           }
                         />
                       )}
@@ -625,7 +631,7 @@ export default function RideAnalysis(props: Props) {
           <View style={[divider, { gap: 12 }]}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={'Efficiency Factor ' + ef.toFixed(2)}
+              accessibilityLabel={'Efficiency ' + ef.toFixed(2)}
               accessibilityHint="Shows how it compares with earlier rides."
               accessibilityState={{ expanded: trend }}
               hitSlop={8}
@@ -635,7 +641,7 @@ export default function RideAnalysis(props: Props) {
               }}
               style={css.space}
             >
-              <T c={muted}>Efficiency Factor</T>
+              <T c={muted}>Efficiency</T>
               <View style={{ ...css.row, gap: 6 }}>
                 <T b size={16} c={blue}>
                   {ef.toFixed(2)}
@@ -662,7 +668,7 @@ export default function RideAnalysis(props: Props) {
             <View style={{ gap: 2 }}>
               <T c={muted}>Aerobic decoupling</T>
               <T size={12} c={muted}>
-                EF lost from first to second half
+                Power per heartbeat lost from first to second half
               </T>
             </View>
             <T b size={16}>

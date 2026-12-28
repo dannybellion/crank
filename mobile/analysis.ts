@@ -1,6 +1,20 @@
 import { rideMetrics } from './calendar';
 import type { Recording } from './calendar';
 
+// Heart rate rises in a straight line with power, but from about 60 bpm rather
+// than from zero. Counting only the beats above that gives the same number for
+// an easy and a hard ride at the same fitness. 60 came from comparing over 200
+// rides done within a fortnight of each other. The result is scaled to equal
+// plain power / heart rate at 140 bpm.
+const resting = 60,
+  typical = 140;
+function efficiencyAt(watts: number, hr: number) {
+  // Barely above resting, the division says nothing useful.
+  return hr < resting + 30
+    ? null
+    : (watts / (hr - resting)) * ((typical - resting) / typical);
+}
+
 // Samples are per active second. Don't count time with no strap as zero bpm.
 export function rideSignals(rows: number[][]) {
   let beats = 0,
@@ -32,7 +46,10 @@ export function rideSignals(rows: number[][]) {
       activeWatts -= rows[i - 30][1];
       beats -= rows[i - 30][3];
     }
-    efficiency.push(activeWatts / beats);
+    const seconds = Math.min(30, i - start + 1);
+    efficiency.push(
+      efficiencyAt(activeWatts / seconds, beats / seconds) ?? NaN,
+    );
   }
   return {
     efficiency,
@@ -42,26 +59,29 @@ export function rideSignals(rows: number[][]) {
   };
 }
 
-// Efficiency Factor. Normalised power divided by average heart rate.
-// A strap that dropped out for much of the ride would make the two incomparable.
-export function efficiencyFactor(rows: number[][]) {
-  let beats = 0,
-    count = 0;
-  for (const [, , , hr] of rows)
-    if (hr) {
-      beats += hr;
-      count++;
-    }
-  if (!count || count < rows.length * 0.8) return null;
-  return rideMetrics(rows, 1).np / (beats / count);
+// A strap that dropped out for much of the ride would make rides incomparable.
+function averageHR(rows: number[][]) {
+  const beats = rows.flatMap(r => (r[3] ? [r[3]] : []));
+  return beats.length && beats.length >= rows.length * 0.8
+    ? beats.reduce((n, b) => n + b, 0) / beats.length
+    : null;
 }
 
-// Aerobic decoupling (Pw:HR). The percentage of Efficiency Factor lost in the
+// Normalised power divided by average heart rate (Efficiency Factor), adjusted
+// so that riding harder doesn't raise it. See efficiencyAt.
+export function rideEfficiency(rows: number[][]) {
+  const hr = averageHR(rows);
+  return hr && efficiencyAt(rideMetrics(rows, 1).np, hr);
+}
+
+// Aerobic decoupling (Pw:HR). The percentage of power per heartbeat lost in the
 // second half. Negative when the second half was the more efficient one.
 export function decoupling(rows: number[][]) {
   const half = Math.floor(rows.length / 2);
-  const first = efficiencyFactor(rows.slice(0, half)),
-    second = efficiencyFactor(rows.slice(half));
+  const [first, second] = [rows.slice(0, half), rows.slice(half)].map(part => {
+    const hr = averageHR(part);
+    return hr && rideMetrics(part, 1).np / hr;
+  });
   return first && second != null ? (1 - second / first) * 100 : null;
 }
 

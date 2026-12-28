@@ -14,9 +14,7 @@ import Svg, {
 import {
   T,
   bg,
-  blue,
   css,
-  danger,
   edge,
   fitness as fitnessBlue,
   green,
@@ -28,7 +26,9 @@ import {
   white,
 } from './Edition';
 import { add, date, duration, parse, Recording } from './calendar';
+import { ChevronRight } from 'lucide-react-native';
 import {
+  axis,
   bestEfforts,
   Best,
   daysUntil,
@@ -48,8 +48,8 @@ const ranges = {
 };
 type Range = keyof typeof ranges;
 // Kept by the app so that opening a ride and coming back doesn't lose the place.
-// No day follows today.
-export type HistoryView = { range: Range; day: string | null };
+// Either a ride on the top chart or a duration on the power curve is picked.
+export type HistoryView = { range: Range; ride?: string; span?: number };
 type Props = {
   rides: Recording[];
   fetchRide: (id: string) => Promise<{ samples: number[][] }>;
@@ -80,7 +80,11 @@ function useMeasured({
       if (cancelled) return;
       set(new Map(saved));
       const missing = rides.filter(
-        r => !r.sim && r.status !== 'Simulation' && !saved.has(r.id),
+        r =>
+          !r.sim &&
+          r.status !== 'Simulation' &&
+          // Versions before 1.10 didn't keep the power and heart rate.
+          saved.get(r.id)?.np == null,
       );
       let failures = 0;
       for (const [i, r] of missing.entries()) {
@@ -107,7 +111,9 @@ function useMeasured({
   return { measured, loading };
 }
 
+type ScrubPick = (at: { x: number; y: number; dragging: boolean }) => void;
 // Tap or drag sideways to pick a point. Dragging up or down still scrolls.
+// `y` is where the touch began, so that a drag stays on the line it started on.
 function Scrub({
   label,
   value,
@@ -117,17 +123,26 @@ function Scrub({
 }: {
   label: string;
   value: string;
-  onPick: (x: number) => void;
+  onPick: ScrubPick;
   onStep: (n: number) => void;
   children: React.ReactNode;
 }) {
   const pick = useRef(onPick);
   pick.current = onPick;
+  const y = useRef(0);
   const pan = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponderCapture: (_, g) =>
         Math.abs(g.dx) > 5 && Math.abs(g.dx) > Math.abs(g.dy),
-      onPanResponderMove: e => pick.current(e.nativeEvent.locationX),
+      onPanResponderGrant: e => {
+        y.current = e.nativeEvent.locationY;
+      },
+      onPanResponderMove: e =>
+        pick.current({
+          x: e.nativeEvent.locationX,
+          y: y.current,
+          dragging: true,
+        }),
       onPanResponderTerminationRequest: () => false,
     }),
   ).current;
@@ -141,11 +156,72 @@ function Scrub({
         onAccessibilityAction={e =>
           onStep(e.nativeEvent.actionName === 'increment' ? 1 : -1)
         }
-        onPress={e => onPick(e.nativeEvent.locationX)}
+        onPress={({ nativeEvent: e }) =>
+          onPick({ x: e.locationX, y: e.locationY, dragging: false })
+        }
       >
         <View pointerEvents="none">{children}</View>
       </Pressable>
     </View>
+  );
+}
+
+// Sits over the heading of a chart, so it never hides the lines or the finger.
+function Callout({
+  ride,
+  stats,
+  x,
+  width,
+  open,
+}: {
+  ride: PastRide;
+  stats: [name: string, value: string, color?: string][];
+  x: number;
+  width: number;
+  open: Props['open'];
+}) {
+  const size = Math.min(width, 304);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open ${ride.name}, ${short(ride.day)}`}
+      onPress={() => open(ride.recording)}
+      style={({ pressed }) => ({
+        position: 'absolute',
+        bottom: 0,
+        left: Math.max(0, Math.min(width - size, x - size / 2)),
+        width: size,
+        gap: 7,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: '#3a424e',
+        backgroundColor: pressed ? edge : panel,
+      })}
+    >
+      <View style={{ ...css.row, gap: 6 }}>
+        <T b size={13} lines={1} style={{ flexShrink: 1 }}>
+          {ride.name}
+        </T>
+        <T size={12} c={muted} style={{ flexGrow: 1 }}>
+          {short(ride.day)}
+        </T>
+        <ChevronRight size={15} color={muted} />
+      </View>
+      <View style={css.space}>
+        {stats.map(([name, value, color]) => (
+          <View key={name}>
+            <T size={11} c={muted}>
+              {name}
+            </T>
+            <T b size={16} c={color}>
+              {value}
+            </T>
+          </View>
+        ))}
+      </View>
+    </Pressable>
   );
 }
 
@@ -172,84 +248,143 @@ const path = (points: number[][]) =>
     .map(([x, y], i) => (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1))
     .join('');
 
-type Trend = ReturnType<typeof efficiencyTrend>;
+const gutter = 44;
+function Axis({
+  marks,
+  color = muted,
+  side = 'right',
+}: {
+  marks: { y: number; name: string }[];
+  color?: string;
+  side?: 'left' | 'right';
+}) {
+  return marks.map(({ y, name }) => (
+    <T
+      key={name}
+      size={11}
+      c={color}
+      fixed
+      style={{ position: 'absolute', [side]: 0, top: y - 8 }}
+    >
+      {name}
+    </T>
+  ));
+}
 const chartHeight = 280;
+// Fitness is read from the left and efficiency from the right.
+const leftGutter = 26;
 type TimelineProps = {
   days: string[];
   fitness: number[];
-  trend: Trend;
+  steady: PastRide[];
+  trend: Map<string, number>;
   width: number;
 };
-// Efficiency has its own band above fitness, on the same dates.
-function scales({ days, fitness, trend, width }: TimelineProps) {
-  const top = trend.length ? 114 : 14;
-  const high = Math.max(...fitness, 1),
-    low = Math.min(...fitness);
-  const floor = Math.max(0, low - (high - low) * 0.9 - 3);
-  const efs = trend.map(p => p.ef);
-  const least = Math.min(...efs),
-    range = Math.max(...efs) - least;
+function scales({ days, fitness, steady, width }: TimelineProps) {
+  const top = 10,
+    bottom = chartHeight - 1;
+  const scale = (marks: number[]) => (v: number) =>
+    bottom - ((v - marks[0]) / (marks[4] - marks[0])) * (bottom - top);
+  const levels = axis(fitness, 0.15, steady.length ? 0.5 : 1);
+  const hundredths = steady.length
+    ? axis(
+        steady.map(r => r.ef! * 100),
+        0.52,
+        0.97,
+        // Making room for fitness can take the marks below zero. Those go unnamed.
+        -Infinity,
+      )
+    : [];
+  const fit = scale(levels),
+    percent = scale(hundredths);
   const position = new Map(days.map((d, i) => [d, i]));
-  const x = (i: number) => 6 + (i / (days.length - 1)) * (width - 12);
   return {
-    x,
-    at: (day: string) => x(position.get(day)!),
-    fit: (v: number) =>
-      chartHeight -
-      4 -
-      ((v - floor) / (high - floor)) * (chartHeight - 4 - top),
-    ef: (v: number) => (range ? 88 - ((v - least) / range) * 74 : 50),
+    at: (day: string) =>
+      leftGutter +
+      7 +
+      ((position.get(day) ?? 0) / (days.length - 1)) *
+        (width - leftGutter - gutter - 14),
+    fit,
+    ef: (v: number) => percent(v * 100),
+    // Efficiency is always above this and fitness below it.
+    between: bottom - 0.51 * (bottom - top),
+    levels: levels.map(n => ({ y: fit(n), name: String(n) })),
+    efficiencies: hundredths
+      .filter(n => n >= 0)
+      .map(n => ({
+        y: percent(n),
+        name: (n / 100).toFixed(2),
+      })),
   };
 }
 const Timeline = React.memo(function Timeline(props: TimelineProps) {
-  const { days, fitness, trend, width } = props;
-  const { x, at, fit, ef } = scales(props);
-  const line = path(fitness.map((v, i) => [x(i), fit(v)]));
+  const { days, fitness, steady, trend, width } = props;
+  const { at, fit, ef, levels, efficiencies } = scales(props);
+  const line = path(fitness.map((v, i) => [at(days[i]), fit(v)]));
+  const smooth = steady.flatMap(r => {
+    const v = trend.get(r.id);
+    return v == null ? [] : [[at(r.day), ef(v)]];
+  });
   return (
-    <Svg width={width} height={chartHeight}>
-      <Defs>
-        <LinearGradient id="fitness" x1="0" x2="0" y1="0" y2="1">
-          <Stop offset="0" stopColor={fitnessBlue} stopOpacity={0.42} />
-          <Stop offset="1" stopColor={fitnessBlue} stopOpacity={0.03} />
-        </LinearGradient>
-      </Defs>
-      <Path
-        d={`${line}L${x(days.length - 1)} ${chartHeight}L${x(
-          0,
-        )} ${chartHeight}Z`}
-        fill="url(#fitness)"
-      />
-      <Path
-        d={line}
-        fill="none"
-        stroke={fitnessBlue}
-        strokeWidth={2.6}
-        strokeLinejoin="round"
-      />
-      {trend.map((p, i) => (
-        <Circle
-          key={i}
-          cx={at(p.day)}
-          cy={ef(p.ef)}
-          r={days.length > 200 ? 2 : 3}
-          fill={violet}
-          opacity={0.45}
+    <>
+      <Svg width={width} height={chartHeight}>
+        <Defs>
+          <LinearGradient id="fitness" x1="0" x2="0" y1="0" y2="1">
+            <Stop offset="0" stopColor={fitnessBlue} stopOpacity={0.42} />
+            <Stop offset="1" stopColor={fitnessBlue} stopOpacity={0.03} />
+          </LinearGradient>
+        </Defs>
+        {levels.map(({ y }) => (
+          <Line
+            key={y}
+            x1={leftGutter}
+            x2={width - gutter + 4}
+            y1={y}
+            y2={y}
+            stroke={edge}
+            strokeOpacity={0.7}
+          />
+        ))}
+        <Path
+          d={`${line}L${at(days[days.length - 1])} ${chartHeight}L${at(
+            days[0],
+          )} ${chartHeight}Z`}
+          fill="url(#fitness)"
         />
-      ))}
-      <Path
-        d={path(trend.map(p => [at(p.day), ef(p.trend)]))}
-        fill="none"
-        stroke={violet}
-        strokeWidth={2.4}
-        strokeLinejoin="round"
-      />
-      <Line x2={width} y1={chartHeight} y2={chartHeight} stroke={edge} />
-    </Svg>
+        <Path
+          d={line}
+          fill="none"
+          stroke={fitnessBlue}
+          strokeWidth={2.6}
+          strokeLinejoin="round"
+        />
+        {smooth.length > 1 && (
+          <Path
+            d={path(smooth)}
+            fill="none"
+            stroke={violet}
+            strokeWidth={1.8}
+            strokeOpacity={0.6}
+            strokeLinejoin="round"
+          />
+        )}
+        {steady.map(r => (
+          <Circle
+            key={r.id}
+            cx={at(r.day)}
+            cy={ef(r.ef!)}
+            r={days.length > 200 ? 1.7 : 3}
+            fill={violet}
+          />
+        ))}
+      </Svg>
+      <Axis marks={efficiencies} color={violet} />
+      <Axis marks={levels} color={fitnessBlue} side="left" />
+    </>
   );
 });
 
 const curveHeight = 200;
-const gutter = 44;
 function PowerCurve({
   now,
   before,
@@ -258,7 +393,7 @@ function PowerCurve({
 }: {
   now: Best[];
   before: Best[];
-  picked: number;
+  picked?: number;
   width: number;
 }) {
   const watts = [...now, ...before].flatMap(b => (b ? [b.watts] : []));
@@ -305,7 +440,7 @@ function PowerCurve({
       fill="none"
     />
   );
-  const mark = now[picked];
+  const mark = picked != null && now[picked];
   return (
     <View>
       <Svg width={width} height={curveHeight}>
@@ -329,37 +464,28 @@ function PowerCurve({
         ))}
         {line(before, '#7d8796', 1.6)}
         {line(now, lime, 2.6)}
-        <Line
-          x1={x(picked)}
-          x2={x(picked)}
-          y1={4}
-          y2={curveHeight}
-          stroke={white}
-          strokeOpacity={0.6}
-          strokeDasharray="3 4"
-        />
         {mark && (
-          <Circle
-            cx={x(picked)}
-            cy={y(mark.watts)}
-            r={5.5}
-            fill={lime}
-            stroke={bg}
-            strokeWidth={2}
-          />
+          <>
+            <Line
+              x1={x(picked)}
+              x2={x(picked)}
+              y2={curveHeight}
+              stroke={white}
+              strokeOpacity={0.6}
+              strokeDasharray="3 4"
+            />
+            <Circle
+              cx={x(picked)}
+              cy={y(mark.watts)}
+              r={5.5}
+              fill={lime}
+              stroke={bg}
+              strokeWidth={2}
+            />
+          </>
         )}
       </Svg>
-      {grid.map(w => (
-        <T
-          key={w}
-          size={11}
-          c={muted}
-          fixed
-          style={{ position: 'absolute', right: 0, top: y(w) - 8 }}
-        >
-          {w} W
-        </T>
-      ))}
+      <Axis marks={grid.map(w => ({ y: y(w), name: w + ' W' }))} />
       <View style={{ height: 20 }}>
         {(
           [
@@ -395,13 +521,6 @@ const curveX = (i: number, width: number) =>
   (Math.log(spans[i] / spans[0]) /
     Math.log(spans[spans.length - 1] / spans[0])) *
     (width - gutter - 14);
-const nearest = (x: number, width: number) =>
-  spans.reduce(
-    (n, _, i) =>
-      Math.abs(curveX(i, width) - x) < Math.abs(curveX(n, width) - x) ? i : n,
-    0,
-  );
-
 function Shape({ watts }: { watts?: number[] }) {
   const peak = Math.max(1, ...(watts ?? []));
   return (
@@ -460,17 +579,13 @@ function Row({ ride, open }: { ride: PastRide; open: Props['open'] }) {
   );
 }
 
-const change = (n: number, digits = 0) =>
-  +Math.abs(n).toFixed(digits) === 0
-    ? 'level'
-    : (n > 0 ? 'up ' : 'down ') + Math.abs(n).toFixed(digits);
-
 export default function History(props: Props) {
   const { rides: recordings, open, view, setView } = props;
   const { measured, loading } = useMeasured(props);
-  const { range, day: chosen } = view;
-  const choose = (d: string | null) => setView({ range, day: d });
-  const [picked, pick] = useState(spans.indexOf(300));
+  const { range } = view;
+  // Picking on one chart clears the other. Picking nothing clears both.
+  const pick = (picked: Omit<HistoryView, 'range'> = {}) =>
+    setView({ range, ...picked });
   const [width, setWidth] = useState(0);
   const today = date();
   const rides = useMemo(
@@ -489,43 +604,71 @@ export default function History(props: Props) {
     };
   }, [today, first, rides]);
   const count = ranges[range].days;
-  const timeline = useMemo(() => {
+  const shown = useMemo(() => {
     const days = all.days.slice(-count);
     return {
       days,
-      fitness: all.fitness.slice(-count),
-      trend: all.trend.filter(p => p.day >= days[0] && p.day <= today),
-      width,
+      rides: rides.filter(r => r.day >= days[0] && r.day <= today),
     };
-  }, [all, count, today, width]);
-  const { days, fitness, trend } = timeline;
-  const end = days.length - 1;
-  const day = chosen ?? today;
-  const index = days.indexOf(day);
+  }, [all, rides, count, today]);
+  const timeline = useMemo(
+    () => ({
+      days: shown.days,
+      fitness: all.fitness.slice(-count),
+      steady: shown.rides.filter(r => r.ef != null),
+      trend: all.trend,
+      width,
+    }),
+    [all, shown, count, width],
+  );
+  const { days, fitness, steady } = timeline;
   const { now, before } = useMemo(
     () => ({
-      now: bestEfforts(rides, add(day, 1 - count), day),
-      before: bestEfforts(rides, add(day, 1 - 2 * count), add(day, -count)),
+      now: bestEfforts(rides, add(today, 1 - count), today),
+      before: bestEfforts(rides, add(today, 1 - 2 * count), add(today, -count)),
     }),
-    [rides, day, count],
+    [rides, today, count],
   );
   const week = rides
-    .filter(r => r.day > add(day, -7) && r.day <= day)
+    .filter(r => r.day > add(today, -7) && r.day <= today)
     .reverse();
-  // The latest endurance ride up to the chosen day.
-  const latest = trend.reduce<Trend[number] | undefined>(
-    (n, p) => (p.day <= day ? p : n),
-    undefined,
-  );
-  const scrub = (i: number) => {
-    const n = Math.max(0, Math.min(end, i));
-    choose(n === end ? null : days[n]);
+  const ride = shown.rides.find(r => r.id === view.ride);
+  // With nothing picked, the figures and markers are the latest ones.
+  const day = ride?.day ?? today;
+  const efficient = ride
+    ? ride.ef != null
+      ? ride
+      : undefined
+    : steady[steady.length - 1];
+  const { at, fit, ef, between } = scales(timeline);
+  // On the efficiency line only its own rides can be picked.
+  const pickRide = ({ x, y, dragging }: Parameters<ScrubPick>[0]) => {
+    const choices = steady.length && y < between ? steady : shown.rides;
+    const gap = (r: PastRide) => Math.abs(at(r.day) - x);
+    const near = choices.reduce<PastRide | undefined>(
+      (n, r) =>
+        !n || gap(r) < gap(n) || (gap(r) === gap(n) && r.load > n.load) ? r : n,
+      undefined,
+    );
+    if (dragging) near && near !== ride && pick({ ride: near.id });
+    else if (near && near !== ride && gap(near) < 28) pick({ ride: near.id });
+    else pick();
   };
-  const effort = now[picked],
-    past = before[picked];
-  const gain = effort && past ? effort.watts - past.watts : null;
-  const compared = before.some(Boolean);
-  const { x, at, fit, ef } = scales(timeline);
+  const stepRide = (n: number) => {
+    const i = ride ? shown.rides.indexOf(ride) + n : shown.rides.length - 1;
+    if (shown.rides[i]) pick({ ride: shown.rides[i].id });
+  };
+  const reached = spans.map((_, i) => i).filter(i => now[i]);
+  const pickSpan = ({ x, dragging }: Parameters<ScrubPick>[0]) => {
+    const gap = (i: number) => Math.abs(curveX(i, width) - x);
+    const near = reached.reduce((n, i) => (gap(i) < gap(n) ? i : n));
+    if (dragging) near !== view.span && pick({ span: near });
+    else if (near !== view.span && gap(near) < 28) pick({ span: near });
+    else pick();
+  };
+  const effort = view.span != null ? now[view.span] : null,
+    past = view.span != null ? before[view.span] : null;
+  const gain = effort && past ? effort.watts - past.watts : 0;
   const title = (
     <View style={css.space}>
       <T size={29} b>
@@ -546,7 +689,7 @@ export default function History(props: Props) {
             accessibilityLabel={'Last ' + ranges[r].name}
             accessibilityState={{ selected: r === range }}
             hitSlop={{ top: 6, bottom: 6 }}
-            onPress={() => setView({ range: r, day: null })}
+            onPress={() => setView({ range: r })}
             style={{
               paddingHorizontal: 12,
               paddingVertical: 7,
@@ -563,15 +706,6 @@ export default function History(props: Props) {
     </View>
   );
   const missing = rides.filter(r => !measured.has(r.id)).length;
-  const note = loading
-    ? null
-    : missing
-    ? `${missing} ${
-        missing === 1 ? 'ride' : 'rides'
-      } couldn’t be loaded. Pull down to try again.`
-    : first > add(today, -42)
-    ? 'Fitness starts from zero and takes about six weeks of riding to settle.'
-    : null;
   if (!rides.length || (loading && !measured.size))
     return (
       <>
@@ -584,58 +718,66 @@ export default function History(props: Props) {
       </>
     );
   return (
-    <>
+    // Tapping anywhere else puts the charts back as they were.
+    <Pressable
+      accessible={false}
+      onPress={() => pick()}
+      style={{ gap: 16, marginHorizontal: -20, paddingHorizontal: 20 }}
+    >
       {title}
-      <View onLayout={e => setWidth(Math.floor(e.nativeEvent.layout.width))}>
+      <View
+        style={{ gap: 10 }}
+        onLayout={e => setWidth(Math.floor(e.nativeEvent.layout.width))}
+      >
         <View style={{ flexDirection: 'row', gap: 36 }}>
           <View>
             <Key color={fitnessBlue} name="Fitness" />
             <T display strong size={54}>
-              {Math.round(fitness[index])}
+              {Math.round(fitness[fitness.length - 1])}
             </T>
           </View>
-          {trend.length > 0 && (
+          {steady.length > 0 && (
             <View>
-              <Key color={violet} name="Endurance efficiency" />
-              <T display strong size={54}>
-                {latest ? latest.trend.toFixed(2) : '—'}
-              </T>
+              <Key color={violet} name="Efficiency" />
+              <View
+                style={{ flexDirection: 'row', alignItems: 'baseline', gap: 5 }}
+              >
+                <T display strong size={54}>
+                  {steady[steady.length - 1].ef!.toFixed(2)}
+                </T>
+                <T size={13} c={muted}>
+                  W/bpm
+                </T>
+              </View>
             </View>
           )}
-        </View>
-        <View style={{ ...css.space, minHeight: 24, marginBottom: 6 }}>
-          <T size={12.5} b={!!chosen}>
-            {chosen
-              ? short(chosen)
-              : `Fitness ${change(
-                  Math.round(fitness[end]) - Math.round(fitness[0]),
-                )}` +
-                (trend.length > 1
-                  ? ` and efficiency ${change(
-                      trend[trend.length - 1].trend - trend[0].trend,
-                      2,
-                    )}`
-                  : '') +
-                ` since ${short(days[0])}`}
-          </T>
-          {chosen && (
-            <Pressable
-              accessibilityRole="button"
-              hitSlop={12}
-              onPress={() => choose(null)}
-            >
-              <T b size={12.5} c={blue}>
-                Back to today
-              </T>
-            </Pressable>
+          {ride && (
+            <Callout
+              ride={ride}
+              x={at(ride.day)}
+              width={width}
+              open={open}
+              stats={[
+                ['Normalised', ride.np == null ? '—' : ride.np + ' W'],
+                ['Heart rate', ride.hr ? ride.hr + ' bpm' : '—'],
+                ['Time', duration(Math.round(ride.seconds / 60) * 60)],
+                ...(ride.ef == null
+                  ? []
+                  : [['Efficiency', ride.ef.toFixed(2)] as [string, string]]),
+              ]}
+            />
           )}
         </View>
         {width > 0 && (
           <Scrub
-            label="Fitness and endurance efficiency over time"
-            value={`${short(day)}, fitness ${Math.round(fitness[index])}`}
-            onPick={px => scrub(Math.round(((px - 6) / (width - 12)) * end))}
-            onStep={n => scrub(index + n * 7)}
+            label="Fitness and efficiency over time"
+            value={
+              ride
+                ? `${ride.name}, ${short(ride.day)}`
+                : `Fitness ${Math.round(fitness[fitness.length - 1])}`
+            }
+            onPick={pickRide}
+            onStep={stepRide}
           >
             <Timeline {...timeline} />
             <Svg
@@ -643,29 +785,28 @@ export default function History(props: Props) {
               height={chartHeight}
               style={{ position: 'absolute' }}
             >
-              {chosen && (
+              {ride && (
                 <Line
-                  x1={x(index)}
-                  x2={x(index)}
-                  y1={4}
+                  x1={at(day)}
+                  x2={at(day)}
                   y2={chartHeight}
                   stroke={white}
-                  strokeOpacity={0.7}
+                  strokeOpacity={0.6}
                   strokeDasharray="3 4"
                 />
               )}
               <Circle
-                cx={x(index)}
-                cy={fit(fitness[index])}
+                cx={at(day)}
+                cy={fit(fitness[days.indexOf(day)])}
                 r={5.5}
                 fill={fitnessBlue}
                 stroke={bg}
                 strokeWidth={2}
               />
-              {latest && (
+              {efficient && (
                 <Circle
-                  cx={at(latest.day)}
-                  cy={ef(latest.trend)}
+                  cx={at(efficient.day)}
+                  cy={ef(efficient.ef!)}
                   r={5}
                   fill={violet}
                   stroke={bg}
@@ -673,70 +814,87 @@ export default function History(props: Props) {
                 />
               )}
             </Svg>
-            <View style={{ ...css.space, marginTop: 5 }}>
-              {[short(days[0]), short(days[Math.floor(end / 2)]), 'Today'].map(
-                (name, i) => (
-                  <T key={i} size={11} c={muted}>
-                    {name}
-                  </T>
-                ),
-              )}
+            <View
+              style={{
+                ...css.space,
+                marginTop: 5,
+                marginLeft: leftGutter,
+                marginRight: gutter - 4,
+              }}
+            >
+              {[
+                short(days[0]),
+                short(days[Math.floor((days.length - 1) / 2)]),
+                'Today',
+              ].map((name, i) => (
+                <T key={i} size={11} c={muted}>
+                  {name}
+                </T>
+              ))}
             </View>
           </Scrub>
         )}
       </View>
-      {now.some(Boolean) && width > 0 && (
-        <View style={{ gap: 6, marginTop: 8 }}>
-          <View style={css.space}>
+      {reached.length > 0 && width > 0 && (
+        <View style={{ gap: 10, marginTop: 12 }}>
+          <View style={{ gap: 6 }}>
             <T b size={17}>
               Power curve
             </T>
-            <View style={{ ...css.row, gap: 10 }}>
-              <Key
-                color={lime}
-                name={
-                  chosen
-                    ? `${ranges[range].name} to ${short(chosen)}`
-                    : 'Last ' + ranges[range].name
-                }
-              />
-              {compared && <Key color="#7d8796" name="Before" />}
-            </View>
-          </View>
-          <View style={{ ...css.space, gap: 12 }}>
-            <View style={{ ...css.row, gap: 7 }}>
-              <T b size={17}>
-                {span(spans[picked]) +
-                  ' · ' +
-                  (effort ? effort.watts + ' W' : '—')}
-              </T>
-              {gain != null && (
-                <T b size={13} c={gain > 0 ? green : gain ? danger : muted}>
-                  {gain ? (gain > 0 ? '▲ ' : '▼ ') + Math.abs(gain) : 'Same'}
-                </T>
-              )}
+            <View style={{ ...css.row, gap: 14 }}>
+              <Key color={lime} name={'Last ' + ranges[range].name} />
+              {before.some(Boolean) && <Key color="#7d8796" name="Before" />}
             </View>
             {effort && (
-              <T size={12} c={muted} lines={1} style={{ flexShrink: 1 }}>
-                {effort.ride.name + ', ' + short(effort.ride.day)}
-              </T>
+              <Callout
+                ride={effort.ride}
+                x={curveX(view.span!, width)}
+                width={width}
+                open={open}
+                stats={[
+                  [span(spans[view.span!]), effort.watts + ' W'],
+                  ...(past
+                    ? ([
+                        ['Before', past.watts + ' W'],
+                        [
+                          'Change',
+                          (gain > 0 ? '+' : gain ? '−' : '') +
+                            Math.abs(gain) +
+                            ' W',
+                          gain > 0 ? green : gain ? heart : undefined,
+                        ],
+                      ] as [string, string, string?][])
+                    : []),
+                ]}
+              />
             )}
           </View>
           <Scrub
             label="Best power by duration"
             value={
-              span(spans[picked]) +
-              (effort ? ', ' + effort.watts + ' watts' : '')
+              effort
+                ? `${span(spans[view.span!])}, ${effort.watts} watts`
+                : 'Nothing picked'
             }
-            onPick={px => pick(nearest(px, width))}
-            onStep={n =>
-              pick(Math.max(0, Math.min(spans.length - 1, picked + n)))
-            }
+            onPick={pickSpan}
+            onStep={n => {
+              const i =
+                view.span == null
+                  ? 0
+                  : Math.max(
+                      0,
+                      Math.min(
+                        reached.length - 1,
+                        reached.indexOf(view.span) + n,
+                      ),
+                    );
+              pick({ span: reached[i] });
+            }}
           >
             <PowerCurve
               now={now}
               before={before}
-              picked={picked}
+              picked={view.span}
               width={width}
             />
           </Scrub>
@@ -745,9 +903,7 @@ export default function History(props: Props) {
       <View style={{ marginTop: 6 }}>
         <View style={{ ...css.space, marginBottom: 10 }}>
           <T b size={17}>
-            {chosen
-              ? short(add(chosen, -6)) + ' – ' + short(chosen)
-              : 'Last 7 days'}
+            Last 7 days
           </T>
           {week.length > 0 && (
             <T size={12} c={muted}>
@@ -764,11 +920,13 @@ export default function History(props: Props) {
         ))}
         {!week.length && <T c={muted}>No rides</T>}
       </View>
-      {note && (
+      {!loading && missing > 0 && (
         <T size={12.5} c={muted}>
-          {note}
+          {`${missing} ${
+            missing === 1 ? 'ride' : 'rides'
+          } couldn’t be loaded. Pull down to try again.`}
         </T>
       )}
-    </>
+    </Pressable>
   );
 }
