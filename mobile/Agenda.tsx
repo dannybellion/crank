@@ -557,8 +557,8 @@ function DayRow({
             avg = r.avg ?? m?.avg;
           const detail = [
             duration(r.seconds),
-            avg != null ? avg + ' W avg' : '',
-            m ? m.tss + ' TSS' : '',
+            avg ? avg + ' W avg' : '',
+            m?.tss ? m.tss + ' TSS' : '',
           ]
             .filter(Boolean)
             .join('  ·  ');

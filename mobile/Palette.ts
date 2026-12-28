@@ -15,4 +15,6 @@ export const bg = '#15181d',
   danger = '#ffaba3';
 export const heart = '#ff887e',
   violet = '#ceadff',
-  fitness = '#6f9df0';
+  fitness = '#6f9df0',
+  threshold = '#c98a1f',
+  vo2 = '#d95592';

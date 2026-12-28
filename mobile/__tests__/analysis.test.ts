@@ -2,6 +2,7 @@ import {
   powerCurve,
   bestCurve,
   decoupling,
+  hardPower,
   rideEfficiency,
   previousRides,
   rideSignals,
@@ -100,4 +101,80 @@ it('reports the share of power per heartbeat lost in the second half', () => {
   expect(decoupling(ride(120, 150))).toBeCloseTo(20);
   expect(decoupling(ride(150, 120))).toBeCloseTo(-25);
   expect(decoupling(ride(120, 0))).toBeNull();
+});
+
+// Intervals with 4 easy minutes around them. Heart rate jumps straight to `hr`.
+const session = (
+  reps: number,
+  minutes: number,
+  watts: number,
+  hr: number,
+  ftp = 270,
+) => {
+  const rows: number[][] = [];
+  const ride = (seconds: number, power: number, bpm: number) => {
+    for (let i = 0; i < seconds; i++) rows.push([rows.length, power, 90, bpm]);
+  };
+  ride(600, 150, 120);
+  for (let i = 0; i < reps; i++) {
+    ride(minutes * 60, watts, hr);
+    ride(240, 130, 130);
+  }
+  return hardPower(rows, ftp);
+};
+it('reads threshold and VO2 power at one heart rate', () => {
+  // 3 minutes at 170 bpm is the measure, so it stays as ridden.
+  expect(session(5, 3, 300, 170)).toEqual({
+    threshold: null,
+    vo2: { score: expect.closeTo(300), watts: 300, hr: 170 },
+  });
+  const { threshold } = session(2, 20, 260, 160);
+  expect(threshold!.score).toBeCloseTo(260);
+  // The same power at a lower heart rate is better.
+  expect(session(2, 20, 260, 158).threshold!.score).toBeCloseTo(265.3, 1);
+});
+it('gives credit for holding the same power for longer', () => {
+  const short = session(5, 3, 300, 170).vo2!.score;
+  expect(session(5, 4, 300, 170).vo2!.score).toBeGreaterThan(short);
+  // Longer efforts at the lower power that usually goes with them come out close.
+  const long = session(5, 5, 285, 172).vo2!.score;
+  expect(Math.abs(long / short - 1)).toBeLessThan(0.05);
+});
+it('sorts efforts by power and leaves out short, easy and odd ones', () => {
+  const none = { threshold: null, vo2: null };
+  expect(session(6, 1, 350, 170)).toEqual(none);
+  expect(session(3, 4, 260, 160)).toEqual(none);
+  expect(session(2, 20, 220, 150)).toEqual(none);
+  // No strap, or a heart rate that says little about these efforts.
+  expect(session(5, 3, 300, 0)).toEqual(none);
+  expect(session(5, 3, 300, 150)).toEqual(none);
+});
+it('ignores the first 2 minutes and finds noisy efforts to the second', () => {
+  const rows = Array.from({ length: 1200 }, (_, i) => {
+    const on = i >= 400 && i < 690;
+    const wobble = i % 2 ? 40 : -40;
+    // Starts too hard, with heart rate still climbing.
+    const watts = on ? (i < 520 ? 400 : 290 + wobble) : 120;
+    return [i, watts, 90, on ? (i < 520 ? 130 : 170) : 120];
+  });
+  const { vo2 } = hardPower(rows, 270);
+  expect(vo2).toMatchObject({ watts: 290, hr: 170 });
+  expect(vo2!.score).toBeCloseTo((290 * (1 + 60 / 180)) / (1 + 60 / 290));
+  // A pause in the middle leaves two efforts that are both too short.
+  const paused = rows.map(([t, ...r]) => [t >= 545 ? t + 60 : t, ...r]);
+  expect(hardPower(paused, 270).vo2).toBeNull();
+});
+it('keeps an uneven effort just above 90% of FTP in one piece', () => {
+  // A minute above and a minute below the line, averaging 250 W.
+  const rows = Array.from({ length: 2400 }, (_, i) => {
+    const on = i >= 600 && i < 1800;
+    const watts = Math.floor(i / 60) % 2 ? 225 : 275;
+    return [i, on ? watts : 120, 90, on ? 160 : 120];
+  });
+  const { threshold } = hardPower(rows, 270);
+  // 20 minutes at 160 bpm is the measure, give or take finding the ends.
+  expect(Math.abs(threshold!.score - 250)).toBeLessThan(1.5);
+  // The same unevenness around 80% isn't a threshold effort.
+  const easier = rows.map(([t, w, ...r]) => [t, w * 0.88, ...r]);
+  expect(hardPower(easier, 270).threshold).toBeNull();
 });

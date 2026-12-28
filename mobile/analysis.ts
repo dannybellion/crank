@@ -129,3 +129,98 @@ export function bestCurve(curves: Curve[]): Curve {
     ),
   );
 }
+
+// Hard efforts are read at the heart rate and length each kind is usually
+// ridden at, so that sessions of different shapes can share one line.
+export const hardKinds = {
+  threshold: { hr: 160, seconds: 1200, least: 300 },
+  vo2: { hr: 170, seconds: 180, least: 150 },
+};
+export type HardKind = keyof typeof hardKinds;
+export type Hard = { score: number; watts: number; hr: number };
+
+// Heart rate is still catching up with the power for this long.
+const settling = 120;
+// The critical power curve: power = CP + W' / time. Trained cyclists hold about
+// 60 seconds of critical power in reserve (W' / CP).
+const heldFor = (seconds: number) => 1 + 60 / seconds;
+
+// Stretches where the 30-second average reaches 90% of FTP. One only ends when
+// that drops below 75%, so uneven power doesn't break an effort into pieces.
+function hardEfforts(rows: number[][], ftp: number) {
+  const hard = ftp * 0.9;
+  const efforts: number[][][] = [];
+  const collect = (from: number, to: number) => {
+    let sum = 0,
+      first = -1,
+      last = -1,
+      done = from;
+    for (let i = from - 15; i <= to; i++) {
+      if (i + 15 < to) sum += rows[i + 15][1];
+      if (i - 15 >= from) sum -= rows[i - 15][1];
+      if (i < from) continue;
+      // The window is shorter at either end of the recording.
+      const average =
+        sum / (Math.min(to, i + 16) - Math.max(from, i - 14) || 1);
+      if (i < to && average >= hard) {
+        if (first < 0) first = i;
+        last = i;
+      }
+      if (first < 0 || (i < to && average >= ftp * 0.75)) continue;
+      // The average blurs the ends, so find where the power itself changes.
+      let start = Math.max(done, first - 15),
+        end = Math.min(to, last + 16);
+      while (start < end && rows[start][1] < hard) start++;
+      while (end > start && rows[end - 1][1] < hard) end--;
+      if (end > start) efforts.push(rows.slice(start, end));
+      done = Math.max(done, end);
+      first = -1;
+    }
+  };
+  let from = 0;
+  for (let i = 1; i <= rows.length; i++)
+    if (i === rows.length || rows[i][0] - rows[i - 1][0] > 1) {
+      collect(from, i);
+      from = i;
+    }
+  return efforts;
+}
+
+// What a ride's threshold and VO2 efforts say about the power available at that
+// kind's usual heart rate. Up to 105% of FTP is threshold and above is VO2.
+export function hardPower(rows: number[][], ftp: number) {
+  const found: Record<HardKind, Hard | null> = { threshold: null, vo2: null };
+  const totals = {
+    threshold: { seconds: 0, watts: 0, level: 0, beats: 0 },
+    vo2: { seconds: 0, watts: 0, level: 0, beats: 0 },
+  };
+  for (const effort of hardEfforts(rows, ftp)) {
+    const counted = effort.slice(settling);
+    const hr = averageHR(counted);
+    if (!hr) continue;
+    const watts = counted.reduce((n, r) => n + r[1], 0) / counted.length;
+    if (watts < ftp * 0.9) continue;
+    const kind = watts > ftp * 1.05 ? 'vo2' : 'threshold';
+    if (effort.length < hardKinds[kind].least) continue;
+    const total = totals[kind];
+    total.seconds += counted.length;
+    total.watts += watts * counted.length;
+    total.level +=
+      (watts * counted.length * heldFor(hardKinds[kind].seconds)) /
+      heldFor(effort.length);
+    total.beats += hr * counted.length;
+  }
+  for (const kind of ['threshold', 'vo2'] as const) {
+    const { seconds, watts, level, beats } = totals[kind];
+    const usual = hardKinds[kind].hr,
+      hr = beats / seconds;
+    // Too far from the usual heart rate, the adjustment would be a guess.
+    if (!seconds || Math.abs(hr - usual) > 15) continue;
+    found[kind] = {
+      score: ((level / seconds) * (usual - resting)) / (hr - resting),
+      watts: Math.round(watts / seconds),
+      hr: Math.round(hr),
+    };
+  }
+  return found;
+}

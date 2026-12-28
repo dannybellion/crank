@@ -2,8 +2,8 @@ import {
   axis,
   bestEfforts,
   daysUntil,
-  efficiencyTrend,
   fitnessByDay,
+  lastFive,
   measure,
   PastRide,
   pastRides,
@@ -46,11 +46,13 @@ test('only steady rides above an easy spin count towards efficiency', () => {
   expect(ef(steady(1800, 130))).toBeNull();
   expect(ef(steady(600, 170))).toBeNull();
   expect(ef(steady(1800, 170, 0))).toBeNull();
-  // Hard intervals with easy rests.
-  const intervals = steady(1800, 110).map((s, i) =>
-    i % 360 < 180 ? [i, 290, 90, 140, 290, 0] : s,
-  );
-  expect(ef(intervals)).toBeNull();
+  // Rolling roads count. Hard intervals with easy rests don't.
+  const varied = (hard: number, easy: number) =>
+    steady(1800, easy).map((s, i) =>
+      i % 360 < 180 ? [i, hard, 90, 140, hard, 0] : s,
+    );
+  expect(ef(varied(250, 125))).not.toBeNull();
+  expect(ef(varied(270, 120))).toBeNull();
 });
 
 test('rides are listed before they are measured, without simulations', () => {
@@ -97,8 +99,8 @@ test('the efficiency trend averages the last five steady rides', () => {
   const rides = [1.2, 1.4, null, 1.2, 1.4, 1.3, 1.7].map((ef, i) =>
     past('2026-12-0' + (i + 1), { ef }),
   );
-  expect(efficiencyTrend(rides.slice(0, 5)).size).toBe(0);
-  const trend = efficiencyTrend(rides);
+  expect(lastFive(rides.slice(0, 5), r => r.ef).size).toBe(0);
+  const trend = lastFive(rides, r => r.ef);
   expect([...trend.keys()]).toEqual(['2026-12-06', '2026-12-07']);
   expect(trend.get('2026-12-06')).toBeCloseTo(1.3);
   expect(trend.get('2026-12-07')).toBeCloseTo(1.4);

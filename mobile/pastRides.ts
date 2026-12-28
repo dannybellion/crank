@@ -1,4 +1,10 @@
-import { Curve, durations, rideEfficiency, powerCurve } from './analysis';
+import {
+  Curve,
+  durations,
+  hardPower,
+  powerCurve,
+  rideEfficiency,
+} from './analysis';
 import { add, date, Recording, rideMetrics } from './calendar';
 
 export type PastRide = {
@@ -14,13 +20,14 @@ export type PastRide = {
   hr?: number | null;
   curve: Curve;
   shape?: number[];
+  hard?: ReturnType<typeof hardPower>;
   recording: Recording;
 };
 export const spans = durations.filter(d => d <= 3600);
 
 // Stop-start rides and easy spins move EF for reasons other than fitness.
 function comparable({ np, avg }: Measured, { seconds, ftp }: Recording) {
-  return seconds >= 1200 && np > ftp * 0.55 && np < avg * 1.1;
+  return seconds >= 1200 && np > ftp * 0.55 && np < avg * 1.15;
 }
 
 export function measure(rows: number[][], ftp: number) {
@@ -35,6 +42,7 @@ export function measure(rows: number[][], ftp: number) {
       : null,
     avg,
     ef: rideEfficiency(rows),
+    hard: hardPower(rows, ftp),
     curve: powerCurve(rows).slice(0, spans.length),
     shape: watts.filter((_, i) => i % step === 0),
   };
@@ -81,15 +89,23 @@ export function fitnessByDay(days: string[], rides: PastRide[]) {
 export const daysUntil = (today: string, count: number) =>
   Array.from({ length: count }, (_, i) => add(today, i - count + 1));
 
-// One ride's EF moves with heat, sleep and coffee. The average of the last five
-// shows the trend, so it starts at the fifth ride.
-export function efficiencyTrend(rides: PastRide[]) {
-  const steady = rides.filter(r => r.ef != null);
+// One ride moves with heat, sleep and coffee. The average of the last five shows
+// the trend, so it starts at the fifth ride that has a value.
+export function lastFive(
+  rides: PastRide[],
+  value: (r: PastRide) => number | null | undefined,
+) {
+  const values = rides.flatMap(r => {
+    const v = value(r);
+    return v == null ? [] : [{ id: r.id, v }];
+  });
   return new Map(
-    steady.slice(4).map((r, i) => {
-      const last = steady.slice(i, i + 5);
-      return [r.id, last.reduce((n, q) => n + q.ef!, 0) / 5];
-    }),
+    values
+      .slice(4)
+      .map(({ id }, i) => [
+        id,
+        values.slice(i, i + 5).reduce((n, q) => n + q.v, 0) / 5,
+      ]),
   );
 }
 

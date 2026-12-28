@@ -10,6 +10,7 @@
     "OIDC_CLIENT_ID": "configure-me",
     "OPEN_REGISTRATION": "false"
   },
+  "triggers": { "crons": ["*/10 * * * *"] },
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" }],
   "d1_databases": [
     { "binding": "DB", "database_name": "crank-dev", "database_id": "00000000-0000-0000-0000-000000000000" }

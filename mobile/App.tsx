@@ -11,6 +11,7 @@ import {
   TextInput,
   ScrollView,
   Pressable,
+  Keyboard,
   Alert,
   NativeModules,
   Modal,
@@ -21,6 +22,7 @@ import {
   useWindowDimensions,
   StatusBar,
   RefreshControl,
+  Linking,
   Switch,
 } from 'react-native';
 import {
@@ -60,6 +62,7 @@ import History, { HistoryView } from './History';
 import type { LibraryFilter } from './catalog';
 import Agenda, { MonthPicker } from './Agenda';
 import {
+  clock as rideTime,
   date,
   pretty,
   indexCalendar,
@@ -106,12 +109,16 @@ function Btn({
   primary,
   small,
   danger,
+  disabled,
+  tint,
   style,
 }: any) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={hint || title}
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
       onPress={on}
       hitSlop={small ? 5 : 1}
       style={({ pressed }) => [
@@ -135,14 +142,14 @@ function Btn({
           size={small ? 16 : 18}
           strokeWidth={primary ? 2.1 : 1.75}
           fill={primary ? ink : 'none'}
-          color={primary ? ink : text}
+          color={tint ?? (primary ? ink : text)}
         />
       )}
       {!!title && (
         <T
           b
           size={small ? 13 : primary ? 16 : 15}
-          c={danger ? red : primary ? ink : white}
+          c={tint ?? (danger ? red : primary ? ink : white)}
           style={
             primary
               ? { fontFamily: 'Manrope-Bold', letterSpacing: -0.24 }
@@ -153,6 +160,70 @@ function Btn({
         </T>
       )}
     </Pressable>
+  );
+}
+function FtpField({
+  ftp,
+  save,
+}: {
+  ftp: number;
+  save: (ftp: number) => Promise<void>;
+}) {
+  const [value, setValue] = useState(String(ftp)),
+    [state, setState] = useState<'saving' | 'saved'>(),
+    [error, setError] = useState('');
+  useEffect(() => setValue(String(ftp)), [ftp]);
+  const idle = !!state || +value === ftp;
+  async function submit() {
+    if (idle) return Keyboard.dismiss();
+    if (+value < 50 || +value > 600)
+      return setError('Enter a value between 50 and 600 W.');
+    Keyboard.dismiss();
+    setState('saving');
+    try {
+      await save(+value);
+      setState('saved');
+    } catch (e) {
+      setState(undefined);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+  return (
+    <View style={css.card}>
+      {label('Functional threshold power · watts')}
+      <View style={css.row}>
+        <TextInput
+          accessibilityLabel="FTP in watts"
+          style={[css.input, css.grow, { minWidth: 0 }]}
+          keyboardType="number-pad"
+          returnKeyType="done"
+          maxLength={3}
+          editable={state !== 'saving'}
+          value={value}
+          onChangeText={v => {
+            setValue(v.replace(/\D/g, ''));
+            setState(undefined);
+            setError('');
+          }}
+          onSubmitEditing={submit}
+        />
+        <Btn
+          title={
+            state === 'saving'
+              ? 'Saving…'
+              : state === 'saved'
+              ? 'Saved'
+              : 'Save FTP'
+          }
+          icon={state === 'saved' ? Check : undefined}
+          tint={state === 'saved' ? green : undefined}
+          disabled={idle}
+          style={{ minWidth: 116, opacity: idle && !state ? 0.45 : 1 }}
+          on={submit}
+        />
+      </View>
+      {!!error && <T c={red}>{error}</T>}
+    </View>
   );
 }
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -733,7 +804,8 @@ function Home({
     [page, setPage] = useState(''),
     [live, setLive] = useState<any>(),
     [summary, show] = useState<any>();
-  const [ftp, setFtp] = useState(''),
+  const [wahoo, setWahoo] = useState<string>();
+  const [latest, setLatest] = useState(false),
     [devices, setDevices] = useState<any[]>([]),
     [scanning, scan] = useState(false),
     [opts, setOpts] = useState<any>({
@@ -784,6 +856,7 @@ function Home({
     setPlan(data.plan);
     setVersion(data.version);
     setRides(data.rides);
+    setWahoo(data.wahoo);
   }
   const refresh = useCallback(
     async function refresh() {
@@ -1433,15 +1506,16 @@ function Home({
           style={{
             ...css.row,
             justifyContent: 'space-between',
+            gap: 14,
             marginVertical: 6,
           }}
         >
           {[
-            ['Time', clock(rows.length)],
-            ['Avg power', avg(1) + ' W'],
-            ['TSS', tss],
+            ['Time', rideTime(rows.length)],
+            ['Avg power', avg(1) ? avg(1) + ' W' : '—'],
+            ['TSS', tss || '—'],
           ].map(([k, v]) => (
-            <View key={k} style={{ flex: 1 }}>
+            <View key={k} style={{ flex: k === 'Time' ? 1.35 : 1 }}>
               <T c={muted} size={13}>
                 {k}
               </T>
@@ -1664,34 +1738,13 @@ function Home({
         <T size={29} b>
           Settings
         </T>
-        <View style={css.card}>
-          {label('Functional threshold power · watts')}
-          <View style={css.row}>
-            <TextInput
-              style={[css.input, css.grow]}
-              placeholder={String(f)}
-              placeholderTextColor={white}
-              keyboardType="number-pad"
-              value={ftp}
-              onChangeText={setFtp}
-            />
-            <Btn
-              title="Save FTP"
-              on={async () => {
-                try {
-                  if (!Number.isInteger(+ftp) || +ftp < 50 || +ftp > 600)
-                    throw Error('Choose 50–600 W');
-                  await request('ftp', { ftp: +ftp, version });
-                  await refresh();
-                  setFtp('');
-                  Alert.alert('FTP saved');
-                } catch (e) {
-                  notify(e);
-                }
-              }}
-            />
-          </View>
-        </View>
+        <FtpField
+          ftp={f}
+          save={async value => {
+            await request('ftp', { ftp: value, version });
+            await refresh();
+          }}
+        />
         {deviceSettings}
         {account.standalone ? (
           <View style={css.card}>
@@ -1765,6 +1818,58 @@ function Home({
             </View>
           </>
         )}
+        {!!wahoo && (
+          <View style={css.card}>
+            <View style={[css.space, { gap: 12 }]}>
+              <View style={css.grow}>
+                <T b>Wahoo</T>
+                <T size={13} c={muted}>
+                  {{
+                    on: 'Connected. New rides appear in Crank by themselves.',
+                    importing:
+                      'Connected. Bringing in your rides from the past year.',
+                    expired: 'Wahoo signed you out. Connect again to carry on.',
+                  }[wahoo] ??
+                    'Bring in rides you record with a Wahoo bike computer.'}
+                </T>
+              </View>
+              {wahoo === 'on' || wahoo === 'importing' ? (
+                <Btn
+                  small
+                  title="Disconnect"
+                  hint="Disconnect Wahoo"
+                  on={() =>
+                    Alert.alert(
+                      'Disconnect Wahoo?',
+                      'New rides will stop coming in. The ones already in Crank stay.',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Disconnect',
+                          onPress: () =>
+                            request('wahoo/disconnect', {})
+                              .then(refresh)
+                              .catch(notify),
+                        },
+                      ],
+                    )
+                  }
+                />
+              ) : (
+                <Btn
+                  small
+                  title="Connect"
+                  hint="Connect Wahoo"
+                  on={() =>
+                    request('wahoo/connect', {})
+                      .then(({ url }) => Linking.openURL(url))
+                      .catch(notify)
+                  }
+                />
+              )}
+            </View>
+          </View>
+        )}
         {!!installed && (
           <View style={[css.card, css.space]}>
             <View style={css.grow}>
@@ -1772,6 +1877,8 @@ function Home({
               <T size={13} c={muted}>
                 {updater.update
                   ? updater.update.version + ' is ready to install'
+                  : latest
+                  ? 'You have the latest version'
                   : 'Updates come from GitHub'}
               </T>
             </View>
@@ -1783,9 +1890,7 @@ function Home({
                   ? updater.install()
                   : updater
                       .check()
-                      .then(
-                        found => found || Alert.alert('Crank is up to date'),
-                      )
+                      .then(found => setLatest(!found))
                       .catch(notify)
               }
             />
