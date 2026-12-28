@@ -3,17 +3,15 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { Decoder, Stream } from "@garmin/fitsdk";
-import { legacy, queue, serve } from "../index.ts";
+import { legacy, serve } from "../index.ts";
 import { initial, stats, target } from "../../mobile/training.ts";
 function setup() {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync("schema.sql", "utf8"));
-  const files = new Map(),
-    queued = [];
+  const files = new Map();
   const e = {
     APP: "phone",
     MCP: "agent",
-    VAULT: btoa("1".repeat(32)),
     DB: {
       prepare(sql) {
         const s = db.prepare(sql);
@@ -47,7 +45,6 @@ function setup() {
               json: () => JSON.parse(files.get(k)),
             },
     },
-    SYNC: { send: (id) => queued.push(id) },
   };
   const api = async (path, body, token = "phone") =>
     legacy(
@@ -77,7 +74,7 @@ function setup() {
         )
       ).json()
     ).result;
-  return { api, tool, e, db, files, queued };
+  return { api, tool, e, db, files };
 }
 test("MCP initialization advertises Crank as the connector title", async () => {
   const { api } = setup();
@@ -185,8 +182,8 @@ test("separate client capabilities and atomic MCP planning", async () => {
   assert.equal((await read())[0].name, "Pyramid");
   assert.equal((await read())[0].date, move.date);
 });
-test("FIT round trip, queued sync, retries, no simulation exports", async (t) => {
-  const { api, e, db, files, queued } = setup();
+test("FIT round trip and ride states", async () => {
+  const { api, db, files } = setup();
   const ride = {
     name: "Test",
     ftp: 240,
@@ -210,44 +207,16 @@ test("FIT round trip, queued sync, retries, no simulation exports", async (t) =>
   assert.equal(messages.lapMesgs.length, 2);
   assert.equal(messages.sessionMesgs[0].totalElapsedTime, 9);
   assert.equal(messages.sessionMesgs[0].totalTimerTime, 3);
-  let uploads = 0;
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    if (url.includes("/activities")) {
-      uploads++;
-      assert.equal(init.body.get("file").name, "ride-123.fit");
-      if (uploads === 1) return new Response("", { status: 503 });
-    }
-    return Response.json({ id: "ok" });
-  });
-  assert.ok((await api("intervals", { key: "example" })).ok);
-  assert.notEqual(
-    db.prepare("select token from integrations").get().token,
-    "example"
-  );
   await api("ride", ride);
-  await api("ride", { ...ride, id: "ride-456", sim: true });
-  assert.deepEqual(queued, [{ rider: "original", id: ride.id, revision: 1 }]);
-  let retries = 0;
-  const batch = {
-    messages: [
-      {
-        body: queued[0],
-        attempts: 1,
-        retry() {
-          retries++;
-        },
-      },
-    ],
-  };
-  await queue(batch, e);
-  assert.equal(retries, 1);
-  await queue(batch, e);
-  await queue(batch, e);
-  assert.equal(uploads, 2);
-  assert.equal(
-    db.prepare("select status from recordings where id=?").get(ride.id).status,
-    "Synced"
+  await api("ride", { ...ride, id: "ride-456", sim: true, started: 1 });
+  // Left over from when rides were uploaded to Intervals.icu.
+  db.exec("update recordings set status='Synced' where id='ride-123'");
+  const { rides } = await (await api("state")).json();
+  assert.deepEqual(
+    rides.map((r) => r.status),
+    ["Saved", "Simulation"]
   );
+  assert.equal((await api("intervals", { key: "example" })).status, 404);
 });
 
 const ride = (power) => ({
@@ -273,8 +242,8 @@ function account(e, rider) {
       rider
     );
 }
-test("separate personal plans, files, MCP activity access, credentials and export jobs", async (t) => {
-  const { e, files, queued } = setup();
+test("separate personal plans, files and MCP activity access", async () => {
+  const { e, files } = setup();
   const a = account(e, "one"),
     b = account(e, "two");
   await a("ftp", { ftp: 278, version: 0, rider: "two" });
@@ -295,34 +264,11 @@ test("separate personal plans, files, MCP activity access, credentials and expor
   assert.equal((await getLap(b)).structuredContent.laps[0].power, 144);
   assert.equal((await getLap(a)).structuredContent.laps[0].power, 250);
   assert.equal(files.size, 4);
-  const sent = [];
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    if (url.includes("/activities"))
-      sent.push([
-        new URL(url).searchParams.get("external_id"),
-        atob(init.headers.Authorization.slice(6)),
-        new Decoder(
-          Stream.fromByteArray(
-            new Uint8Array(await init.body.get("file").arrayBuffer())
-          )
-        ).read().messages.recordMesgs[0].power,
-      ]);
-    return Response.json({});
-  });
-  await a("intervals", { key: "one-key" });
-  await b("intervals", { key: "two-key" });
-  await a("intervals", { key: "" });
-  await queue({ messages: queued.map((body) => ({ body, attempts: 5 })) }, e);
-  assert.deepEqual(sent, [["two-ride-111", "API_KEY:two-key", 144]]);
-  assert.equal(
-    (await a("state").then((r) => r.json())).rides[0].status,
-    "Saved"
-  );
 });
 test("single rider import is repeatable and retains old file access only for the original account", async () => {
   const { db, files, api, e } = setup();
   db.exec(
-    "CREATE TABLE plan(id INTEGER PRIMARY KEY, version INTEGER,data TEXT); CREATE TABLE rides(id TEXT PRIMARY KEY,summary TEXT,status TEXT,started INTEGER); CREATE TABLE config(id INTEGER PRIMARY KEY,token TEXT);"
+    "CREATE TABLE plan(id INTEGER PRIMARY KEY, version INTEGER,data TEXT); CREATE TABLE rides(id TEXT PRIMARY KEY,summary TEXT,status TEXT,started INTEGER);"
   );
   db.prepare("INSERT INTO plan VALUES(1,5,?)").run(
     JSON.stringify({ ...initial, ftp: 267 })

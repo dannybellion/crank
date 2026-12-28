@@ -6,7 +6,6 @@ import {
   Check,
   HeartPulse,
   Zap,
-  CloudUpload,
 } from 'lucide-react-native';
 import {
   T,
@@ -22,22 +21,16 @@ import {
 } from './Edition';
 import { Frame, styles, Action } from './Welcome';
 
-const stages = ['ftp', 'trainer', 'strap', 'intervals'] as const;
+const stages = ['ftp', 'trainer', 'strap'] as const;
 export type Stage = (typeof stages)[number];
 export function isStage(value: string | null): value is Stage {
   return stages.some(step => step === value);
 }
-const titles = [
-  'Set your FTP',
-  'Find your trainer',
-  'Add heart rate',
-  'Sync your rides',
-];
+const titles = ['Set your FTP', 'Find your trainer', 'Add heart rate'];
 const copy = [
   'Your functional threshold power sets the target watts for every interval.',
   'Wake your trainer by turning the pedals. Select it below to use ERG mode during your ride.',
   'Put on your chest strap or wake your heart rate sensor. You can also ride without one.',
-  'Connect Intervals.icu to upload saved indoor rides and future workouts automatically. Simulated rides stay in Crank.',
 ];
 type Device = { id: string; name: string };
 export function Setup({
@@ -50,34 +43,31 @@ export function Setup({
   devices,
   select,
   opts,
-  connected,
 }: {
   step: Stage;
   move: (next: Stage | 'done') => Promise<void>;
   ftp: number;
-  save: (data: { ftp: number } | { key: string }) => Promise<void>;
+  save: (data: { ftp: number }) => Promise<void>;
   scan: () => void;
   scanning: boolean;
   devices: Device[];
   select: (role: 'trainer' | 'strap', d: Device) => Promise<void>;
   opts: Record<string, string>;
-  connected: boolean;
 }) {
   const i = stages.indexOf(step);
-  const [watts, setWatts] = useState(String(ftp)),
-    [key, setKey] = useState('');
+  const [watts, setWatts] = useState(String(ftp));
   const [searched, setSearched] = useState(false);
   const [busy, lock] = useState(false),
     [error, report] = useState('');
   const next = stages[i + 1] || 'done',
     first = step === 'ftp',
-    last = step === 'intervals';
-  const device = step === 'trainer' || step === 'strap';
+    last = step === 'strap';
+  const device = !first;
   const picked = device && opts[step];
   const visible = devices.filter(
     d => d.id !== opts[step === 'trainer' ? 'strap' : 'trainer'],
   );
-  const Icon = [Zap, Bluetooth, HeartPulse, CloudUpload][i];
+  const Icon = [Zap, Bluetooth, HeartPulse][i];
   const valid = /^\d{2,3}$/.test(watts) && +watts >= 50 && +watts <= 600;
   async function act(fn: () => Promise<void>) {
     if (busy) return;
@@ -104,7 +94,6 @@ export function Setup({
   });
   async function advance() {
     if (first && +watts !== ftp) await save({ ftp: +watts });
-    if (last && !connected && key.trim()) await save({ key: key.trim() });
     await move(next);
   }
   return (
@@ -123,7 +112,7 @@ export function Setup({
           ) : (
             label('Ride setup')
           )}
-          {label('Step ' + (i + 1) + ' of 4', blue)}
+          {label('Step ' + (i + 1) + ' of ' + stages.length, blue)}
         </View>
         <View style={css.row}>
           {stages.map((s, j) => (
@@ -242,47 +231,19 @@ export function Setup({
             />
           </View>
         )}
-        {last &&
-          (connected ? (
-            <T c={green}>Intervals.icu connected</T>
-          ) : (
-            <View style={{ gap: 12 }}>
-              {label('Intervals.icu API key')}
-              <TextInput
-                secureTextEntry
-                accessibilityLabel="Intervals.icu API key"
-                value={key}
-                onChangeText={setKey}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={[css.input, styles.field]}
-                placeholder="Paste your API key"
-                placeholderTextColor={muted}
-              />
-              <T c={muted}>
-                Find it under Settings → Developer Settings in Intervals.icu.
-              </T>
-            </View>
-          ))}
         {!!error && <T c={danger}>{error}</T>}
       </View>
       <View style={{ gap: 4 }}>
         {(!device || picked) && (
           <Action
-            title={
-              last
-                ? connected
-                  ? 'Open calendar'
-                  : 'Connect and finish'
-                : 'Continue'
-            }
+            title={last ? 'Open calendar' : 'Continue'}
             arrow
             busy={busy}
-            disabled={(first && !valid) || (last && !connected && !key.trim())}
+            disabled={first && !valid}
             on={() => act(advance)}
           />
         )}
-        {!picked && !(last && connected) && (
+        {!picked && (
           <Action
             quiet
             title={

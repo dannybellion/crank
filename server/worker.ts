@@ -10,7 +10,7 @@ import {
   type ConsentDescription,
 } from "@cloudflare/workers-oauth-provider";
 import * as oidc from "oauth4webapi";
-import { json, legacy, queue, serve, type Env } from "./index.ts";
+import { json, legacy, serve, type Env } from "./index.ts";
 
 type Bindings = Env & {
   PUBLIC_ORIGIN: string;
@@ -70,7 +70,7 @@ function consent(
   const explanation = linking
     ? "The account you choose will own your existing rides and workouts. If this is your first visit, choose Sign up on the next screen."
     : mobile
-    ? "Sync your library, calendar, FTP and ride history on this device. Manage uploads to Intervals.icu in Settings."
+    ? "Sync your library, calendar, FTP and ride history on this device."
     : "This app can read your FTP, workouts and ride history, including heart rate, and edit your workouts and calendar. You can revoke access in Crank Settings.";
   const client = mobile
     ? ""
@@ -522,7 +522,6 @@ async function route(req: Request, e: Bindings, ctx: ExecutionContext) {
   return serve(req, e, user.userId);
 }
 export default {
-  queue,
   async fetch(req: Request, e: Bindings, ctx: ExecutionContext) {
     try {
       return await route(req, e, ctx);

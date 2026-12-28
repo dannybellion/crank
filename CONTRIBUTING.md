@@ -1,6 +1,6 @@
 # Contributing to Crank
 
-The React Native player and shared workout model live in `mobile`. Native ride services own timing and Bluetooth. The Worker, MCP tools, upload queue and schema live in `server`.
+The React Native player and shared workout model live in `mobile`. Native ride services own timing and Bluetooth. The Worker, MCP tools and schema live in `server`.
 
 Run the checks in the [README](README.md#development). Use the simulator and invented data for screenshots. Keep hardware reports specific to the phone OS, trainer model, firmware if known, and the step where the result changed. Remove account identifiers, Bluetooth addresses, health data, authorization URLs and tokens.
 

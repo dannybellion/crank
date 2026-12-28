@@ -41,7 +41,6 @@ import {
   ink,
   panel,
   raised,
-  danger,
 } from './Edition';
 import Chart from './Chart';
 import { previewHeight, useSessionDrag } from './useSessionDrag';
@@ -280,7 +279,6 @@ function Item({
   onPress,
   chart,
   meta,
-  failed = false,
   onHold,
 }: {
   name: string;
@@ -289,7 +287,6 @@ function Item({
   onPress: () => void;
   chart?: React.ReactNode;
   meta?: string;
-  failed?: boolean;
   onHold?: (event: GestureResponderEvent) => void;
 }) {
   const note =
@@ -320,7 +317,7 @@ function Item({
         </T>
         {state === 'Completed' && (
           <>
-            <T size={12} c={failed ? danger : muted}>
+            <T size={12} c={muted}>
               {meta}
             </T>
             <View style={s.check}>
@@ -336,7 +333,7 @@ function Item({
         {detail}
       </T>
       {note && (
-        <T size={12} c={failed ? danger : muted}>
+        <T size={12} c={muted}>
           {note}
         </T>
       )}
@@ -566,12 +563,7 @@ function DayRow({
             .filter(Boolean)
             .join('  ·  ');
           const color = r.sim ? muted : green;
-          const status =
-            r.status === 'Failed'
-              ? 'Sync failed'
-              : r.status === 'On device' || r.status === 'Queued'
-              ? r.status
-              : time(r.started);
+          const status = r.status === 'On device' ? r.status : time(r.started);
           return (
             <Item
               key={r.id}
@@ -579,7 +571,6 @@ function DayRow({
               state={r.sim ? 'Simulation' : 'Completed'}
               detail={detail}
               meta={status}
-              failed={r.status === 'Failed'}
               chart={
                 // Profiles load after the first layout. Keep the same height
                 // so rides above the viewport cannot shift the current week.

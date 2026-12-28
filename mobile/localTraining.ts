@@ -12,7 +12,6 @@ type State = {
   version: number;
   plan: Plan;
   rides: Summary[];
-  connected: false;
 };
 const stateKey = 'standalone:state';
 const recording = (id: string) => 'standalone:recording:' + id;
@@ -41,7 +40,6 @@ async function run(path: string, data: any) {
         version: 0,
         plan: initial,
         rides: [],
-        connected: false,
       }),
   );
   const { plan } = state;

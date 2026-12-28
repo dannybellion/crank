@@ -278,7 +278,6 @@ export class Account {
       this.rider !== 'original' &&
       state.version === 0 &&
       !state.rides?.length &&
-      !state.connected &&
       !(await Store.getItem(setupKey))
     ) {
       await Store.setItem(setupKey, 'ftp');
@@ -313,6 +312,7 @@ export class Account {
       this.key('cache'),
       this.key('previews'),
       this.key('powerCurves'),
+      this.key('measured'),
     ]).catch(() => {});
     if (s.native) await nativeAuth?.end().catch(() => {});
     else if (!this.legacy)

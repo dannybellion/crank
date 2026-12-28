@@ -4,14 +4,11 @@ import { z } from "zod";
 import { stats } from "../mobile/training.ts";
 import { read, edit, save, changes, range, search } from "./plan.ts";
 import { encode, ride, type Ride } from "./fit.ts";
-type Job = { rider: string; id: string; revision: number };
 export type Env = {
   DB: D1Database;
   FILES: R2Bucket;
-  SYNC: Queue<Job>;
   APP?: string;
   MCP?: string;
-  VAULT: string;
 };
 export const json = (value: unknown, status = 200) =>
   Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -24,7 +21,8 @@ async function activities(e: Account) {
     .all<any>();
   return rows.results.map((r) => ({
     ...JSON.parse(r.summary),
-    status: r.status,
+    // Rows from when Crank uploaded rides elsewhere hold other states.
+    status: r.status === "Simulation" ? r.status : "Saved",
   }));
 }
 async function tools(req: Request, e: Account) {
@@ -168,45 +166,6 @@ async function tools(req: Request, e: Account) {
   await server.connect(t);
   return t.handleRequest(req);
 }
-async function vault(e: Env) {
-  return crypto.subtle.importKey(
-    "raw",
-    Uint8Array.from(atob(e.VAULT), (c) => c.charCodeAt(0)),
-    { name: "AES-GCM" },
-    false,
-    ["encrypt", "decrypt"]
-  );
-}
-async function protect(e: Env, key: string) {
-  if (!key) return "";
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const sealed = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    await vault(e),
-    new TextEncoder().encode(key)
-  );
-  return btoa(String.fromCharCode(...iv, ...new Uint8Array(sealed)));
-}
-async function integration(e: Account) {
-  return e.DB.prepare("select token,revision from integrations where rider=?")
-    .bind(e.rider)
-    .first<{ token: string; revision: number }>();
-}
-async function decrypt(e: Env, raw: string) {
-  if (!raw) return "";
-  const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
-  return new TextDecoder().decode(
-    await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: bytes.slice(0, 12) },
-      await vault(e),
-      bytes.slice(12)
-    )
-  );
-}
-const auth = (key: string) => ({
-  Authorization: "Basic " + btoa("API_KEY:" + key),
-});
-const base = "https://intervals.icu/api/v1/athlete/0";
 function fileKey(rider: string, id: string, legacy = false) {
   if (legacy && rider === "original") return id;
   return "riders/" + rider + "/" + id;
@@ -220,26 +179,6 @@ async function recording(e: Account, id: string) {
   if (!row) return null;
   return e.FILES.get(fileKey(e.rider, id, !!row.legacy_files) + ".json");
 }
-async function enqueue(e: Account, id: string) {
-  const config = await integration(e);
-  if (!config?.token) return;
-  const r = await e.DB.prepare(
-    "update recordings set status='Queued' where rider=? and id=? and status in ('Saved','Failed') and exists(select 1 from integrations where rider=? and revision=?)"
-  )
-    .bind(e.rider, id, e.rider, config.revision)
-    .run();
-  if (!r.meta.changes) return;
-  try {
-    await e.SYNC.send({ rider: e.rider, id, revision: config.revision });
-  } catch (err) {
-    await e.DB.prepare(
-      "update recordings set status='Saved' where rider=? and id=? and status='Queued' and exists(select 1 from integrations where rider=? and revision=?)"
-    )
-      .bind(e.rider, id, e.rider, config.revision)
-      .run();
-    throw err;
-  }
-}
 // Account is constructed only after the transport has authenticated the client.
 export async function accountApi(req: Request, e: Account) {
   const path = new URL(req.url).pathname;
@@ -250,7 +189,6 @@ export async function accountApi(req: Request, e: Account) {
         ...(await read(e.DB, e.rider)),
         rides: await activities(e),
         rider: e.rider,
-        connected: Boolean((await integration(e))?.token),
       });
     if (/^\/ride\/[a-zA-Z0-9-]+$/.test(path)) {
       const file = await recording(e, path.slice(6));
@@ -269,32 +207,6 @@ export async function accountApi(req: Request, e: Account) {
   if (path === "/ftp" || path === "/plan") delete a.preview;
   if (path === "/plan" || path === "/ftp")
     return json(await edit(e.DB, e.rider, path.slice(1), a));
-  if (path === "/intervals") {
-    const key = z.string().trim().max(256).parse(a.key);
-    if (key) {
-      const res = await fetch(base, { headers: auth(key) });
-      if (!res.ok)
-        return json({ error: "Intervals.icu rejected the API key" }, 400);
-    }
-    await e.DB.prepare(
-      "insert into integrations values(?,?,1) on conflict(rider) do update set token=excluded.token,revision=integrations.revision+1"
-    )
-      .bind(e.rider, await protect(e, key))
-      .run();
-    await e.DB.prepare(
-      "update recordings set status='Saved' where rider=? and status='Queued'"
-    )
-      .bind(e.rider)
-      .run();
-    if (key)
-      for (const r of await activities(e))
-        if (["Failed", "Saved"].includes(r.status)) await enqueue(e, r.id);
-    return json({ connected: !!key });
-  }
-  if (path === "/retry") {
-    await enqueue(e, a.id);
-    return json({ ok: true });
-  }
   if (path === "/ride") {
     const r = ride.parse(a);
     const { samples, ...info } = r;
@@ -322,8 +234,6 @@ export async function accountApi(req: Request, e: Account) {
         )
         .run();
     }
-    if (!r.sim && (!existing || existing.status === "Saved"))
-      await enqueue(e, r.id);
     return json({ ok: true });
   }
   return json({}, 404);
@@ -350,51 +260,4 @@ export function legacy(req: Request, e: Env) {
   return key && req.headers.get("Authorization") === "Bearer " + key
     ? serve(req, e, "original")
     : null;
-}
-export async function queue(batch: MessageBatch<Job | string>, env: Env) {
-  for (const m of batch.messages) {
-    const { id, rider, revision } =
-      typeof m.body === "string"
-        ? { id: m.body, rider: "original", revision: 1 }
-        : m.body;
-    const e = { ...env, rider };
-    const row = await e.DB.prepare(
-      "select * from recordings where rider=? and id=? and status='Queued'"
-    )
-      .bind(rider, id)
-      .first<{ legacy_files: number; summary: string }>();
-    if (!row) continue;
-    const config = await integration(e);
-    if (!config?.token || config.revision !== revision) continue;
-    const finish = (status: string) =>
-      e.DB.prepare(
-        "update recordings set status=? where rider=? and id=? and status='Queued' and exists(select 1 from integrations where rider=? and revision=?)"
-      )
-        .bind(status, rider, id, rider, revision)
-        .run();
-    try {
-      const key = await decrypt(e, config.token);
-      const file = await e.FILES.get(
-        fileKey(rider, id, !!row.legacy_files) + ".fit"
-      );
-      if (!file) throw Error();
-      const body = new FormData();
-      body.set("file", new Blob([await file.arrayBuffer()]), id + ".fit");
-      const externalId = rider === "original" ? id : rider + "-" + id;
-      const res = await fetch(
-        base +
-          "/activities?name=" +
-          encodeURIComponent(JSON.parse(row.summary).name) +
-          "&external_id=" +
-          encodeURIComponent(externalId),
-        { method: "POST", headers: auth(key), body }
-      );
-      if (!res.ok || ((await res.json()) as { error?: string })?.error)
-        throw Error();
-      await finish("Synced");
-    } catch {
-      if (m.attempts < 5) m.retry({ delaySeconds: 30 * m.attempts });
-      else await finish("Failed");
-    }
-  }
 }

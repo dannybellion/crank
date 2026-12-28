@@ -94,7 +94,6 @@ beforeEach(async () => {
       plan: initial,
       version: 0,
       rides: [],
-      connected: false,
       rider: 'tester',
     }),
   );
@@ -117,7 +116,7 @@ async function scan() {
   await press(
     app.root
       .findAllByProps({ accessibilityRole: 'tab' })
-      .filter(p => p.props.onPress)[2],
+      .filter(p => p.props.onPress)[3],
   );
   await press(button('Find devices')!);
   await act(async () => {
@@ -393,8 +392,7 @@ it('resumes the remaining setup, keeps both sensor choices and never repeats it 
   });
   expect(button('Select KICKR CORE')).toBeUndefined();
   await press(button('Select Strap')!);
-  await press(button('Continue')!);
-  await press(button('Skip and open calendar')!);
+  await press(button('Open calendar')!);
   await reopen();
   expect(texts()).toContain('Calendar');
   expect(JSON.parse((await Store.getItem(prefix + 'devices'))!)).toMatchObject({
@@ -417,7 +415,6 @@ it('offers the real cached profile once on a paired phone and allows offline def
         plan: { ...initial, ftp: 270 },
         version: 5,
         rides: [{ id: '1', started: Date.now(), seconds: 20 }],
-        connected: false,
       }),
     );
     await reopen();
@@ -429,7 +426,7 @@ it('offers the real cached profile once on a paired phone and allows offline def
     await press(
       app.root
         .findAllByProps({ accessibilityRole: 'tab' })
-        .filter(p => p.props.onPress)[2],
+        .filter(p => p.props.onPress)[3],
     );
     await press(button('Link account')!);
     expect(button('Create account')).toBeDefined();
@@ -491,7 +488,6 @@ it('opens a planned workout and a recorded ride straight from the same calendar 
     JSON.stringify({
       rider: 'tester',
       version: 3,
-      connected: false,
       plan: { ...initial, sessions: [{ id: 's', date: now, workout }] },
       rides: [
         {
@@ -573,7 +569,6 @@ it('opens at Monday and keeps scrolling into history without growing the mounted
     JSON.stringify({
       rider: 'tester',
       version: 3,
-      connected: false,
       plan: initial,
       rides: [
         {
@@ -671,7 +666,6 @@ it('uses the recording FTP and stores only a compact profile for an offline retu
     plan: { ...initial, ftp: 300 },
     version: 1,
     rider: 'tester',
-    connected: false,
     rides: [
       {
         id: 'work',
@@ -720,7 +714,6 @@ it('keeps every day and the Thursday workout visible after choosing Saturday', a
     JSON.stringify({
       rider: 'tester',
       version: 2,
-      connected: false,
       plan: {
         ...initial,
         sessions: [
@@ -749,7 +742,7 @@ it('drills into an intensity and clears a search without losing the group', asyn
   await press(
     app.root
       .findAllByProps({ accessibilityRole: 'tab' })
-      .filter(x => x.props.onPress)[1],
+      .filter(x => x.props.onPress)[2],
   );
   const search = async (query: string) => {
     const field = app.root
@@ -784,7 +777,6 @@ it('persists consecutive drag moves with the latest version without reloading th
     rider: 'tester',
     version: 5,
     rides: [],
-    connected: false,
   };
   await Store.setItem(prefix + 'cache', JSON.stringify(original));
   await reopen();
@@ -996,7 +988,7 @@ it('offers a new version from the calendar and from Settings', async () => {
   await press(
     app.root
       .findAllByProps({ accessibilityRole: 'tab' })
-      .filter(p => p.props.onPress)[2],
+      .filter(p => p.props.onPress)[3],
   );
   expect(texts()).toContain('1.9.0 is ready to install');
   await press(button('Update')!);
