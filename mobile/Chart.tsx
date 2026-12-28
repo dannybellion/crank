@@ -50,6 +50,8 @@ type Props = {
   samples?: number[][];
   accent?: string;
   mini?: boolean;
+  // Show only this many seconds either side of the current position.
+  around?: number;
 };
 function Chart({
   w,
@@ -64,6 +66,7 @@ function Chart({
   samples,
   accent = blue,
   mini = false,
+  around,
 }: Props) {
   const steps = playedSteps(w.steps, edits);
   const dur = samples?.length || steps.reduce((a, s) => a + s.seconds, 0);
@@ -73,14 +76,17 @@ function Chart({
     samples?.reduce((m, s) => Math.max(m, s[1], s[4]), 0) ?? 0,
     trace.reduce((peak, power) => Math.max(peak, power), 0),
   );
-  const x = (s: number) => (s / dur) * 600,
+  const from = around ? (progress ?? 0) - around : 0,
+    span = around ? around * 2 : dur;
+  const x = (s: number) => ((s - from) / span) * 600,
     y = (v: number) => height - 1 - ((height - 5) * v) / max;
   const powers = samples?.map(s => s[1]) || trace;
   const points = (arr: number[]) => {
     // Keep both extremes in each chart column, in the order they happened.
     // A fixed stride can miss a one-second power drop entirely.
-    if (!arr.length) return '';
-    const stride = Math.max(1, Math.ceil(dur / 600));
+    const begin = Math.max(0, Math.floor(from));
+    if (arr.length <= begin) return '';
+    const stride = Math.max(1, Math.ceil(span / 600));
     const vertices: string[] = [];
     let previous = -1;
     function add(i: number) {
@@ -88,8 +94,8 @@ function Chart({
       vertices.push(x(i) + ',' + y(arr[i]));
       previous = i;
     }
-    add(0);
-    for (let i = 0; i < arr.length; i += stride) {
+    add(begin);
+    for (let i = begin; i < arr.length; i += stride) {
       let low = i,
         high = i;
       const until = Math.min(arr.length, i + stride);
@@ -113,7 +119,7 @@ function Chart({
     color: string,
     ignoreZero = false,
   ) {
-    const step = Math.max(1, Math.ceil(dur / 600));
+    const step = Math.max(1, Math.ceil(span / 600));
     let path = '',
       last = -1;
     const add = (i: number) => {
@@ -125,7 +131,7 @@ function Chart({
         y((values[i] * max) / limit).toFixed(2);
       last = i;
     };
-    for (let i = 0; i < values.length; i++) {
+    for (let i = Math.max(0, Math.floor(from)); i < values.length; i++) {
       if (!Number.isFinite(values[i]) || (ignoreZero && !values[i])) {
         if (last >= 0) add(i - 1);
         last = -1;

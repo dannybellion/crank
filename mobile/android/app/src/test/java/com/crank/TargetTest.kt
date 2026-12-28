@@ -46,4 +46,41 @@ class TargetTest {
             check(0, 10, 0, 0)
         }
     }
+
+    @Test
+    fun stopsWithoutPowerAndCarriesOnWhenPedalling() {
+        mockStatic(SystemClock::class.java).use {
+            val ride = mock(RideService::class.java, CALLS_REAL_METHODS)
+            val bike = mock(Bike::class.java)
+            `when`(bike.ready).thenReturn(true)
+            ride.bike = bike
+            fun at(now: Long, power: Int, paused: Boolean) {
+                ride.power = power
+                ride.watchPedals(now)
+                assertEquals("at $now", paused, ride.paused)
+            }
+            at(1000, 200, false)
+            at(2000, 0, false)
+            at(4900, 0, false)
+            // A short drop is not a stop.
+            at(5000, 180, false)
+            at(6000, 0, false)
+            at(9000, 0, false)
+            at(9200, 0, true)
+            // One stray reading does not restart the ride.
+            at(20000, 30, true)
+            at(20400, 0, true)
+            at(21000, 60, true)
+            at(22000, 90, false)
+            // Pausing by hand waits for the rider, even if they keep pedalling.
+            ride.pause(true)
+            at(23000, 90, true)
+            at(30000, 90, true)
+            ride.pause(false)
+            // A lost trainer is not a rider who stopped.
+            `when`(bike.ready).thenReturn(false)
+            at(31000, 0, false)
+            at(40000, 0, false)
+        }
+    }
 }
