@@ -174,51 +174,56 @@ function Chart({
             strokeDasharray={v === 1 ? '4 6' : undefined}
           />
         ))}
-      {samples ? (
-        <>
-          <Polyline
-            points={
-              points(samples.map(s => s[4])) + ' 600,' + height + ' 0,' + height
-            }
-            fill="url(#bars)"
-          />
-          <Polyline
-            points={points(samples.map(s => s[4]))}
-            stroke={accent}
-            strokeWidth={2}
-            fill="none"
-          />
-        </>
-      ) : (
-        steps.map((s, i) => {
-          const start = t;
-          const a = x(t),
-            b = x((t += s.seconds)),
-            l = a + Math.min((b - a) / 10, mini ? 2 : 1.3),
-            r = b - Math.min((b - a) / 10, mini ? 2 : 1.3),
-            h1 = y(target(s, f, 0)),
-            h2 = y(target(s, f, s.seconds));
-          const active = progress != null && progress >= start && progress < t;
-          const top = 'M' + l + ' ' + h1 + 'L' + r + ' ' + h2;
-          return (
-            <React.Fragment key={i}>
-              <Path
-                d={top + 'V' + height + 'H' + l + 'Z'}
-                fill="url(#bars)"
-                opacity={
-                  progress == null || active ? 1 : progress >= t ? 0.38 : 0.73
+      {samples
+        ? samples.some(s => s[4]) && (
+            <>
+              <Polyline
+                points={
+                  points(samples.map(s => s[4])) +
+                  ' 600,' +
+                  height +
+                  ' 0,' +
+                  height
                 }
+                fill="url(#bars)"
               />
-              <Path
-                d={top}
+              <Polyline
+                points={points(samples.map(s => s[4]))}
                 stroke={accent}
-                strokeWidth={mini ? 1 : active ? 2 : 1.45}
+                strokeWidth={2}
+                fill="none"
               />
-            </React.Fragment>
-          );
-        })
-      )}
-      {powers.length > 1 && (
+            </>
+          )
+        : steps.map((s, i) => {
+            const start = t;
+            const a = x(t),
+              b = x((t += s.seconds)),
+              l = a + Math.min((b - a) / 10, mini ? 2 : 1.3),
+              r = b - Math.min((b - a) / 10, mini ? 2 : 1.3),
+              h1 = y(target(s, f, 0)),
+              h2 = y(target(s, f, s.seconds));
+            const active =
+              progress != null && progress >= start && progress < t;
+            const top = 'M' + l + ' ' + h1 + 'L' + r + ' ' + h2;
+            return (
+              <React.Fragment key={i}>
+                <Path
+                  d={top + 'V' + height + 'H' + l + 'Z'}
+                  fill="url(#bars)"
+                  opacity={
+                    progress == null || active ? 1 : progress >= t ? 0.38 : 0.73
+                  }
+                />
+                <Path
+                  d={top}
+                  stroke={accent}
+                  strokeWidth={mini ? 1 : active ? 2 : 1.45}
+                />
+              </React.Fragment>
+            );
+          })}
+      {powers.length > 1 && (!samples || powers.some(Boolean)) && (
         <Polyline
           points={points(powers)}
           stroke={lime}

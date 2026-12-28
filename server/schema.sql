@@ -20,3 +20,13 @@ CREATE TABLE IF NOT EXISTS owner_setup (
   id INTEGER PRIMARY KEY CHECK(id=1),
   ticket TEXT, consent TEXT, expires INTEGER NOT NULL
 );
+-- A rider's Wahoo sign-in. `page` is set while older rides are being fetched.
+CREATE TABLE IF NOT EXISTS wahoo (
+  rider TEXT PRIMARY KEY NOT NULL, user INTEGER NOT NULL UNIQUE,
+  access TEXT NOT NULL, refresh TEXT, expires INTEGER NOT NULL,
+  page INTEGER, since INTEGER NOT NULL, checked INTEGER NOT NULL
+);
+-- One-use links from the app to Wahoo's sign-in page.
+CREATE TABLE IF NOT EXISTS wahoo_links (
+  state TEXT PRIMARY KEY NOT NULL, rider TEXT NOT NULL, expires INTEGER NOT NULL
+);

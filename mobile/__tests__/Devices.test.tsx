@@ -5,7 +5,16 @@ import {
   ReactTestRenderer,
   ReactTestInstance,
 } from 'react-test-renderer';
-import { NativeModules, Text, ScrollView, View } from 'react-native';
+import {
+  Alert,
+  Keyboard,
+  Linking,
+  NativeModules,
+  Text,
+  TextInput,
+  ScrollView,
+  View,
+} from 'react-native';
 import Store from '@react-native-async-storage/async-storage';
 import App from '../App';
 import Agenda from '../Agenda';
@@ -1003,4 +1012,124 @@ it('offers a new version from the calendar and from Settings', async () => {
   expect(texts()).toContain('1.9.0 is ready to install');
   await press(button('Update')!);
   expect(mockInstall).toHaveBeenCalledTimes(2);
+});
+
+it('edits the current FTP in place and confirms the save on the button', async () => {
+  const alert = jest.spyOn(Alert, 'alert');
+  const dismiss = jest.spyOn(Keyboard, 'dismiss');
+  let state = { plan: initial, version: 0, rides: [], rider: 'tester' };
+  let fail = true;
+  globalThis.fetch = jest.fn(async (url: any, options: any) => {
+    if (String(url).endsWith('/ftp')) {
+      if (fail) throw Error('Offline');
+      const { ftp } = JSON.parse(options.body);
+      state = { ...state, plan: { ...initial, ftp }, version: 1 };
+    }
+    return { ok: true, status: 200, json: async () => state } as any;
+  }) as any;
+  await press(
+    app.root
+      .findAllByProps({ accessibilityRole: 'tab' })
+      .filter(p => p.props.onPress)[3],
+  );
+  const field = () => app.root.findByType(TextInput);
+  const type = (v: string) => act(async () => field().props.onChangeText(v));
+  expect(field().props.value).toBe(String(initial.ftp));
+  expect(button('Save FTP')!.props.disabled).toBe(true);
+
+  await type('20');
+  await press(button('Save FTP')!);
+  expect(texts()).toContain('Enter a value between 50 and 600 W.');
+  expect(dismiss).not.toHaveBeenCalled();
+
+  await type('251');
+  expect(texts()).not.toContain('Enter a value between 50 and 600 W.');
+  await press(button('Save FTP')!);
+  expect(button('Saved')).toBeUndefined();
+  expect(field().props.value).toBe('251');
+
+  fail = false;
+  await press(button('Save FTP')!);
+  expect(dismiss).toHaveBeenCalled();
+  expect(button('Saved')).toBeDefined();
+  expect(field().props.value).toBe('251');
+
+  await type('252');
+  expect(button('Save FTP')!.props.disabled).toBe(false);
+  expect(alert).not.toHaveBeenCalled();
+});
+
+it('connects and disconnects Wahoo from Settings', async () => {
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  let wahoo: string | undefined;
+  const paths: string[] = [];
+  globalThis.fetch = jest.fn(async (url: any) => {
+    const path = String(url).replace('https://crank.test/', '');
+    paths.push(path);
+    if (path === 'wahoo/disconnect') wahoo = 'off';
+    const body =
+      path === 'wahoo/connect'
+        ? { url: 'https://api.wahooligan.com/oauth/authorize?state=1' }
+        : { plan: initial, version: 0, rides: [], rider: 'tester', wahoo };
+    return { ok: true, status: 200, json: async () => body } as any;
+  }) as any;
+  const sync = () =>
+    act(async () =>
+      app.root
+        .find(n => n.props.refreshControl)
+        .props.refreshControl.props.onRefresh(),
+    );
+  await press(
+    app.root
+      .findAllByProps({ accessibilityRole: 'tab' })
+      .filter(p => p.props.onPress)[3],
+  );
+  // Servers without a Wahoo app don't offer it.
+  await sync();
+  expect(texts()).not.toContain('Wahoo');
+  wahoo = 'off';
+  await sync();
+  await press(button('Connect Wahoo')!);
+  expect(open).toHaveBeenCalledWith(
+    'https://api.wahooligan.com/oauth/authorize?state=1',
+  );
+  wahoo = 'on';
+  await sync();
+  await press(button('Disconnect Wahoo')!);
+  const confirm = alert.mock.calls[0][2]![1];
+  await act(async () => confirm.onPress!());
+  expect(paths).toContain('wahoo/disconnect');
+  expect(button('Connect Wahoo')).toBeDefined();
+});
+
+it('opens an outside ride without targets or power', async () => {
+  const samples = Array.from({ length: 3725 }, (_, i) => [i, 0, 80, 130, 0, 0]);
+  const ride = {
+    id: 'wahoo-1',
+    name: 'Lanes',
+    started: Date.now(),
+    ftp: 200,
+    seconds: 3725,
+    samples,
+    status: 'Saved',
+  };
+  let panel!: ReactTestRenderer;
+  await act(async () => {
+    panel = create(
+      <RideAnalysis
+        ride={ride}
+        rides={[ride]}
+        fetchRide={async () => ride}
+        cacheKey="outside"
+        np={0}
+        online
+      />,
+    );
+  });
+  const words = panel.root.findAllByType(Text).map(x => x.props.children);
+  for (const word of ['Average target', 'Power', 'Efficiency', 'Work'])
+    expect(words).not.toContain(word);
+  expect(words).toContain('Average heart rate');
+  await act(async () => panel.unmount());
 });

@@ -24,6 +24,18 @@ VALUES ('https://login.example', 'provider-subject', '6690cc32-2b82-4f68-b879-d9
 5. Copy `mobile/deployment.ts` to the ignored `mobile/deployment.local.ts` and set `origin` there to the same public origin, leave `migrateLegacy` false and rebuild. The phone uses a public client with PKCE and the callback `com.crank.training:/oauth`. A fork distributing a separate app should change the private scheme consistently in the Worker, client, Android manifest placeholder, iOS URL types and integration test. Use a unique app ID, bundle ID and release signing identity.
 6. Sign in on the phone. Check the rider ID in Settings, save FTP, schedule a practice session and verify that it survives an offline restart. Connect an MCP client to `https://YOUR-HOST/mcp`. Confirm the destination domain, authorize access and sign into the same provider account. Revoke it in Settings under Connected apps. Check that the phone still syncs and the client prompts for authorization again.
 
+### Rides from Wahoo (optional)
+
+Register an app at [developers.wahooligan.com](https://developers.wahooligan.com/applications) and wait for approval. Make it confidential, with the scopes `user_read`, `workouts_read` and `offline_data`, the redirect `https://YOUR-HOST/wahoo/callback` and the webhook `https://YOUR-HOST/wahoo/webhook`. Then add its details with private prompts, apply `schema.sql` again and deploy.
+
+```sh
+npx wrangler secret put WAHOO_CLIENT_ID --config wrangler.local.jsonc
+npx wrangler secret put WAHOO_CLIENT_SECRET --config wrangler.local.jsonc
+npx wrangler secret put WAHOO_WEBHOOK_TOKEN --config wrangler.local.jsonc
+```
+
+Riders then see **Wahoo** in Settings. Connecting brings in cycling workouts from the past year, and new ones arrive as they finish. Crank keeps power, cadence, heart rate and laps, but not positions. Until those secrets are set, the app doesn't show the option.
+
 For an open service, setting `OPEN_REGISTRATION` to the string `true` lets any identity accepted by the provider create a new rider. Before doing so, set usage limits, rate limits on registration, login and uploads, backup and retention policies, a privacy notice and a way for riders to request an export or deletion. Keep private beta registration closed during migration.
 
 ## Optional second address for MCP

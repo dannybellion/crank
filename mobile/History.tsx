@@ -22,18 +22,21 @@ import {
   lime,
   muted,
   panel,
+  threshold,
   violet,
+  vo2,
   white,
 } from './Edition';
 import { add, date, duration, parse, Recording } from './calendar';
+import { HardKind, hardKinds } from './analysis';
 import { ChevronRight } from 'lucide-react-native';
 import {
   axis,
   bestEfforts,
   Best,
   daysUntil,
-  efficiencyTrend,
   fitnessByDay,
+  lastFive,
   Measured,
   measure,
   PastRide,
@@ -48,8 +51,14 @@ const ranges = {
 };
 type Range = keyof typeof ranges;
 // Kept by the app so that opening a ride and coming back doesn't lose the place.
-// Either a ride on the top chart or a duration on the power curve is picked.
-export type HistoryView = { range: Range; ride?: string; span?: number };
+// At most one thing is picked: a ride on the top chart, a ride's hard efforts, or
+// a duration on the power curve.
+export type HistoryView = {
+  range: Range;
+  ride?: string;
+  hard?: { ride: string; kind: HardKind };
+  span?: number;
+};
 type Props = {
   rides: Recording[];
   fetchRide: (id: string) => Promise<{ samples: number[][] }>;
@@ -83,8 +92,8 @@ function useMeasured({
         r =>
           !r.sim &&
           r.status !== 'Simulation' &&
-          // Versions before 1.10 didn't keep the power and heart rate.
-          saved.get(r.id)?.np == null,
+          // Earlier versions didn't keep every figure.
+          !saved.get(r.id)?.hard,
       );
       let failures = 0;
       for (const [i, r] of missing.entries()) {
@@ -270,6 +279,37 @@ function Axis({
     </T>
   ));
 }
+function Dates({ days, left = 0 }: { days: string[]; left?: number }) {
+  return (
+    <View
+      style={{
+        ...css.space,
+        marginTop: 5,
+        marginLeft: left,
+        marginRight: gutter - 4,
+      }}
+    >
+      {[
+        short(days[0]),
+        short(days[Math.floor((days.length - 1) / 2)]),
+        'Today',
+      ].map((name, i) => (
+        <T key={i} size={11} c={muted}>
+          {name}
+        </T>
+      ))}
+    </View>
+  );
+}
+function across(days: string[], width: number, left = 0) {
+  const position = new Map(days.map((d, i) => [d, i]));
+  return (day: string) =>
+    left +
+    7 +
+    ((position.get(day) ?? 0) / (days.length - 1)) *
+      (width - left - gutter - 14);
+}
+const dot = (days: string[]) => (days.length > 200 ? 1.7 : 3);
 const chartHeight = 280;
 // Fitness is read from the left and efficiency from the right.
 const leftGutter = 26;
@@ -297,13 +337,8 @@ function scales({ days, fitness, steady, width }: TimelineProps) {
     : [];
   const fit = scale(levels),
     percent = scale(hundredths);
-  const position = new Map(days.map((d, i) => [d, i]));
   return {
-    at: (day: string) =>
-      leftGutter +
-      7 +
-      ((position.get(day) ?? 0) / (days.length - 1)) *
-        (width - leftGutter - gutter - 14),
+    at: across(days, width, leftGutter),
     fit,
     ef: (v: number) => percent(v * 100),
     // Efficiency is always above this and fitness below it.
@@ -373,13 +408,92 @@ const Timeline = React.memo(function Timeline(props: TimelineProps) {
             key={r.id}
             cx={at(r.day)}
             cy={ef(r.ef!)}
-            r={days.length > 200 ? 1.7 : 3}
+            r={dot(days)}
             fill={violet}
           />
         ))}
       </Svg>
       <Axis marks={efficiencies} color={violet} />
       <Axis marks={levels} color={fitnessBlue} side="left" />
+    </>
+  );
+});
+
+const hardHeight = 190;
+const kinds: { kind: HardKind; name: string; color: string }[] = [
+  { kind: 'vo2', name: 'VO2', color: vo2 },
+  { kind: 'threshold', name: 'Threshold', color: threshold },
+];
+type HardProps = {
+  days: string[];
+  rides: PastRide[];
+  trends: Record<HardKind, Map<string, number>>;
+  width: number;
+};
+function hardScales({ days, rides, width }: HardProps) {
+  const marks = axis(
+    rides.flatMap(r => kinds.flatMap(k => r.hard?.[k.kind]?.score ?? [])),
+    0.06,
+    0.94,
+  );
+  const y = (w: number) =>
+    hardHeight -
+    1 -
+    ((w - marks[0]) / (marks[4] - marks[0])) * (hardHeight - 11);
+  return { at: across(days, width), y, marks };
+}
+const HardEfforts = React.memo(function HardEfforts(props: HardProps) {
+  const { days, rides, trends, width } = props;
+  const { at, y, marks } = hardScales(props);
+  return (
+    <>
+      <Svg width={width} height={hardHeight}>
+        {marks.map(w => (
+          <Line
+            key={w}
+            x2={width - gutter + 4}
+            y1={y(w)}
+            y2={y(w)}
+            stroke={edge}
+            strokeOpacity={0.7}
+          />
+        ))}
+        {kinds.map(({ kind, color }) => {
+          const smooth = rides.flatMap(r => {
+            const v = trends[kind].get(r.id);
+            return v == null ? [] : [[at(r.day), y(v)]];
+          });
+          return (
+            <React.Fragment key={kind}>
+              {smooth.length > 1 && (
+                <Path
+                  d={path(smooth)}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth={1.8}
+                  strokeOpacity={0.6}
+                  strokeLinejoin="round"
+                />
+              )}
+              {rides.map(r => {
+                const hard = r.hard?.[kind];
+                return (
+                  hard && (
+                    <Circle
+                      key={r.id}
+                      cx={at(r.day)}
+                      cy={y(hard.score)}
+                      r={dot(days)}
+                      fill={color}
+                    />
+                  )
+                );
+              })}
+            </React.Fragment>
+          );
+        })}
+      </Svg>
+      <Axis marks={marks.map(w => ({ y: y(w), name: w + ' W' }))} />
     </>
   );
 });
@@ -583,7 +697,7 @@ export default function History(props: Props) {
   const { rides: recordings, open, view, setView } = props;
   const { measured, loading } = useMeasured(props);
   const { range } = view;
-  // Picking on one chart clears the other. Picking nothing clears both.
+  // Picking on one chart clears the others. Picking nothing clears them all.
   const pick = (picked: Omit<HistoryView, 'range'> = {}) =>
     setView({ range, ...picked });
   const [width, setWidth] = useState(0);
@@ -600,7 +714,11 @@ export default function History(props: Props) {
     return {
       days,
       fitness: fitnessByDay(days, rides),
-      trend: efficiencyTrend(rides),
+      trend: lastFive(rides, r => r.ef),
+      hard: {
+        threshold: lastFive(rides, r => r.hard?.threshold?.score),
+        vo2: lastFive(rides, r => r.hard?.vo2?.score),
+      },
     };
   }, [today, first, rides]);
   const count = ranges[range].days;
@@ -622,6 +740,15 @@ export default function History(props: Props) {
     [all, shown, count, width],
   );
   const { days, fitness, steady } = timeline;
+  const efforts = useMemo(
+    () => ({
+      days: shown.days,
+      rides: shown.rides.filter(r => r.hard?.threshold || r.hard?.vo2),
+      trends: all.hard,
+      width,
+    }),
+    [all, shown, width],
+  );
   const { now, before } = useMemo(
     () => ({
       now: bestEfforts(rides, add(today, 1 - count), today),
@@ -657,6 +784,40 @@ export default function History(props: Props) {
   const stepRide = (n: number) => {
     const i = ride ? shown.rides.indexOf(ride) + n : shown.rides.length - 1;
     if (shown.rides[i]) pick({ ride: shown.rides[i].id });
+  };
+  const hard = hardScales(efforts);
+  const dots = efforts.rides.flatMap(r =>
+    kinds.flatMap(k => {
+      const figures = r.hard![k.kind];
+      return figures
+        ? [
+            {
+              ...k,
+              ...figures,
+              ride: r,
+              x: hard.at(r.day),
+              y: hard.y(figures.score),
+            },
+          ]
+        : [];
+    }),
+  );
+  const latest = kinds.flatMap(k =>
+    dots.filter(d => d.kind === k.kind).slice(-1),
+  );
+  const pickedDot = dots.find(
+    d => d.ride.id === view.hard?.ride && d.kind === view.hard.kind,
+  );
+  const pickDot = (d: (typeof dots)[number]) =>
+    pick({ hard: { ride: d.ride.id, kind: d.kind } });
+  const pickHard = ({ x, y, dragging }: Parameters<ScrubPick>[0]) => {
+    // Mostly the day. The height tells apart two dots close together.
+    const gap = (d: (typeof dots)[number]) =>
+      Math.abs(d.x - x) + Math.abs(d.y - y) / 4;
+    const near = dots.reduce((n, d) => (gap(d) < gap(n) ? d : n));
+    if (dragging) near !== pickedDot && pickDot(near);
+    else if (near !== pickedDot && Math.abs(near.x - x) < 28) pickDot(near);
+    else pick();
   };
   const reached = spans.map((_, i) => i).filter(i => now[i]);
   const pickSpan = ({ x, dragging }: Parameters<ScrubPick>[0]) => {
@@ -814,27 +975,98 @@ export default function History(props: Props) {
                 />
               )}
             </Svg>
-            <View
-              style={{
-                ...css.space,
-                marginTop: 5,
-                marginLeft: leftGutter,
-                marginRight: gutter - 4,
-              }}
-            >
-              {[
-                short(days[0]),
-                short(days[Math.floor((days.length - 1) / 2)]),
-                'Today',
-              ].map((name, i) => (
-                <T key={i} size={11} c={muted}>
-                  {name}
-                </T>
-              ))}
-            </View>
+            <Dates days={days} left={leftGutter} />
           </Scrub>
         )}
       </View>
+      {dots.length > 0 && width > 0 && (
+        <View style={{ gap: 10, marginTop: 12 }}>
+          <View style={{ gap: 8 }}>
+            <T b size={17}>
+              Hard efforts
+            </T>
+            <View style={{ flexDirection: 'row', gap: 36 }}>
+              {latest.map(d => (
+                <View key={d.kind}>
+                  <Key color={d.color} name={d.name} />
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'baseline',
+                      gap: 5,
+                    }}
+                  >
+                    <T display strong size={36}>
+                      {Math.round(d.score)}
+                    </T>
+                    <T size={13} c={muted}>
+                      {`W at ${hardKinds[d.kind].hr} bpm`}
+                    </T>
+                  </View>
+                </View>
+              ))}
+            </View>
+            {pickedDot && (
+              <Callout
+                ride={pickedDot.ride}
+                x={pickedDot.x}
+                width={width}
+                open={open}
+                stats={[
+                  [
+                    `${pickedDot.name} at ${hardKinds[pickedDot.kind].hr}`,
+                    Math.round(pickedDot.score) + ' W',
+                  ],
+                  ['Ridden', pickedDot.watts + ' W'],
+                  ['Heart rate', pickedDot.hr + ' bpm'],
+                ]}
+              />
+            )}
+          </View>
+          <Scrub
+            label="Threshold and VO2 power over time"
+            value={(pickedDot ? [pickedDot] : latest)
+              .map(d => `${d.name} ${Math.round(d.score)} watts`)
+              .join(', ')}
+            onPick={pickHard}
+            onStep={n => {
+              const next =
+                dots[pickedDot ? dots.indexOf(pickedDot) + n : dots.length - 1];
+              if (next) pickDot(next);
+            }}
+          >
+            <HardEfforts {...efforts} />
+            <Svg
+              width={width}
+              height={hardHeight}
+              style={{ position: 'absolute' }}
+            >
+              {pickedDot && (
+                <Line
+                  x1={pickedDot.x}
+                  x2={pickedDot.x}
+                  y2={hardHeight}
+                  stroke={white}
+                  strokeOpacity={0.6}
+                  strokeDasharray="3 4"
+                />
+              )}
+              {(pickedDot ? [pickedDot] : latest).map(d => (
+                <Circle
+                  key={d.kind}
+                  cx={d.x}
+                  cy={d.y}
+                  r={5}
+                  fill={d.color}
+                  stroke={bg}
+                  strokeWidth={2}
+                />
+              ))}
+            </Svg>
+            <Dates days={days} />
+          </Scrub>
+        </View>
+      )}
       {reached.length > 0 && width > 0 && (
         <View style={{ gap: 10, marginTop: 12 }}>
           <View style={{ gap: 6 }}>

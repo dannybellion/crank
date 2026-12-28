@@ -11,6 +11,7 @@ import {
 } from "@cloudflare/workers-oauth-provider";
 import * as oidc from "oauth4webapi";
 import { json, legacy, serve, type Env } from "./index.ts";
+import * as wahoo from "./wahoo.ts";
 
 type Bindings = Env & {
   PUBLIC_ORIGIN: string;
@@ -479,6 +480,25 @@ async function route(req: Request, e: Bindings, ctx: ExecutionContext) {
   }
   const previous = primary && legacy(req, e);
   if (previous) return previous;
+  if (path === "/wahoo/webhook" && req.method === "POST") {
+    const status = await wahoo.webhook(req, e);
+    return json({}, status);
+  }
+  if (path === "/wahoo/callback") {
+    const rider = await wahoo.finish(url, e);
+    if (!rider)
+      return page(
+        "Wahoo isn’t connected",
+        "<p>Return to Crank Settings and tap Connect Wahoo to try again.</p>",
+        undefined,
+        400
+      );
+    ctx.waitUntil(wahoo.sync({ ...e, rider }));
+    return page(
+      "Wahoo connected",
+      "<p>Your rides from the past year are on their way. You can close this page and return to Crank.</p>"
+    );
+  }
   if (path === "/authorize") return authorize(req, e, api);
   if (path === "/callback") return complete(req, e, api);
   if (path === "/mobile-client" && req.method === "GET")
@@ -533,5 +553,8 @@ export default {
         400
       );
     }
+  },
+  async scheduled(_: ScheduledController, e: Bindings) {
+    await wahoo.syncAll(e);
   },
 };

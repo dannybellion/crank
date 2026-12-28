@@ -4,11 +4,16 @@ import { z } from "zod";
 import { stats } from "../mobile/training.ts";
 import { read, edit, save, changes, range, search } from "./plan.ts";
 import { encode, ride, type Ride } from "./fit.ts";
+import * as wahoo from "./wahoo.ts";
 export type Env = {
   DB: D1Database;
   FILES: R2Bucket;
   APP?: string;
   MCP?: string;
+  PUBLIC_ORIGIN?: string;
+  WAHOO_CLIENT_ID?: string;
+  WAHOO_CLIENT_SECRET?: string;
+  WAHOO_WEBHOOK_TOKEN?: string;
 };
 export const json = (value: unknown, status = 200) =>
   Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -74,7 +79,7 @@ async function tools(req: Request, e: Account) {
   }
   register(
     "get_training",
-    "Read FTP in watts, scheduled sessions and completed indoor rides. Dates inclusive, default last 30 and next 30 days.",
+    "Read FTP in watts, scheduled sessions and completed rides. Dates inclusive, default last 30 and next 30 days.",
     range,
     true,
     async (a) => {
@@ -189,6 +194,7 @@ export async function accountApi(req: Request, e: Account) {
         ...(await read(e.DB, e.rider)),
         rides: await activities(e),
         rider: e.rider,
+        wahoo: await wahoo.status(e),
       });
     if (/^\/ride\/[a-zA-Z0-9-]+$/.test(path)) {
       const file = await recording(e, path.slice(6));
@@ -207,6 +213,11 @@ export async function accountApi(req: Request, e: Account) {
   if (path === "/ftp" || path === "/plan") delete a.preview;
   if (path === "/plan" || path === "/ftp")
     return json(await edit(e.DB, e.rider, path.slice(1), a));
+  if (path === "/wahoo/connect") return json(await wahoo.connect(e));
+  if (path === "/wahoo/disconnect") {
+    await wahoo.disconnect(e);
+    return json({ ok: true });
+  }
   if (path === "/ride") {
     const r = ride.parse(a);
     const { samples, ...info } = r;
@@ -220,6 +231,19 @@ export async function accountApi(req: Request, e: Account) {
       .bind(e.rider, r.id)
       .first();
     if (!existing) {
+      // Crank's own copy has the targets, so it replaces one from Wahoo.
+      if (!r.sim)
+        for (const id of await wahoo.overlapping(
+          e,
+          r.started,
+          samples.at(-1)![0] + 1
+        ))
+          if (id.startsWith("wahoo-")) {
+            await e.DB.prepare("delete from recordings where rider=? and id=?")
+              .bind(e.rider, id)
+              .run();
+            await e.FILES.delete(fileKey(e.rider, id) + ".json");
+          }
       await e.FILES.put(fileKey(e.rider, r.id) + ".json", JSON.stringify(r));
       await e.FILES.put(fileKey(e.rider, r.id) + ".fit", encode(r));
       await e.DB.prepare(

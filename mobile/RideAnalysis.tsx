@@ -13,7 +13,7 @@ import {
   white,
   T,
 } from './Edition';
-import { Recording } from './calendar';
+import { clock, Recording } from './calendar';
 import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import Chart from './Chart';
 import Pager from './Pager';
@@ -38,10 +38,8 @@ type Props = {
   np: number;
   online: boolean;
 };
-const time = (s: number) =>
-  Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 const duration = (s: number) =>
-  s < 60 ? s + 's' : s % 60 ? time(s) : s / 60 + 'm';
+  s < 60 ? s + 's' : s % 60 ? clock(s) : s / 60 + 'm';
 const watts = (w: number | null) => (w == null ? '—' : w + ' W');
 
 type Past = { curve: Curve; efficiency: number | null };
@@ -467,14 +465,17 @@ export default function RideAnalysis(props: Props) {
   const signals = useMemo(() => rideSignals(rows), [rows]);
   const curve = useMemo(() => powerCurve(rows), [rows]);
   const history = useHistory(props, load);
-  const ef = useMemo(() => rideEfficiency(rows), [rows]);
+  const ef = useMemo(() => rideEfficiency(rows) || null, [rows]);
   const [trend, showTrend] = useState(false);
   const drift = useMemo(() => decoupling(rows), [rows]);
   const hasHR = !!signals.meanHR;
+  // Rides from outside have no targets, and power only with a meter.
+  const targeted = useMemo(() => rows.some(r => r[4]), [rows]);
+  const powered = np > 0;
   const { efficiency } = signals;
   const overlay = useMemo(
     () =>
-      hasHR
+      hasHR && powered
         ? {
             values: efficiency,
             max: efficiency.reduce(
@@ -484,19 +485,27 @@ export default function RideAnalysis(props: Props) {
             color: violet,
           }
         : undefined,
-    [efficiency, hasHR],
+    [efficiency, hasHR, powered],
   );
   const sample = index != null ? rows[index] : null;
   // The chart takes the space left by its readings, time axis and page dots.
   const chartHeight = Math.max(120, height - 42 - 7 - 18 - 36);
   const stats: string[][] = [
-    ['Normalised power', Math.round(np) + ' W'],
-    ['Intensity Factor', (np / ftp).toFixed(2)],
-    ['Work', signals.work + ' kJ'],
-    [
-      'Average target',
-      watts(Math.round(rows.reduce((n, r) => n + r[4], 0) / rows.length)),
-    ],
+    ...(powered
+      ? [
+          ['Normalised power', Math.round(np) + ' W'],
+          ['Intensity Factor', (np / ftp).toFixed(2)],
+          ['Work', signals.work + ' kJ'],
+        ]
+      : []),
+    ...(targeted
+      ? [
+          [
+            'Average target',
+            watts(Math.round(rows.reduce((n, r) => n + r[4], 0) / rows.length)),
+          ],
+        ]
+      : []),
     [
       'Average cadence',
       Math.round(rows.reduce((n, r) => n + r[2], 0) / rows.length) + ' rpm',
@@ -513,9 +522,13 @@ export default function RideAnalysis(props: Props) {
   const glance = [
     ...(ef == null ? [] : [['Efficiency', ef.toFixed(2)]]),
     ...(lost ? [['Decoupling', lost]] : []),
-    ['Norm. power', stats[0][1]],
-    ['Intensity', stats[1][1]],
-    ['Work', stats[2][1]],
+    ...(powered
+      ? [
+          ['Norm. power', stats[0][1]],
+          ['Intensity', stats[1][1]],
+          ['Work', stats[2][1]],
+        ]
+      : stats.map(([name, value]) => [name.replace('Average', 'Avg'), value])),
   ].slice(0, 3);
   return (
     <View style={styles.page}>
@@ -540,14 +553,18 @@ export default function RideAnalysis(props: Props) {
                 {[
                   <View key="profile" style={{ gap: 7 }}>
                     <View style={{ ...css.space, minHeight: 42 }}>
-                      <Key
-                        color={lime}
-                        name={sample ? watts(sample[1]) : 'Power'}
-                      />
-                      <Key
-                        color={blue}
-                        name={sample ? watts(sample[4]) : 'Target'}
-                      />
+                      {powered && (
+                        <Key
+                          color={lime}
+                          name={sample ? watts(sample[1]) : 'Power'}
+                        />
+                      )}
+                      {targeted && (
+                        <Key
+                          color={blue}
+                          name={sample ? watts(sample[4]) : 'Target'}
+                        />
+                      )}
                       {hasHR && (
                         <Key
                           color={heart}
@@ -604,10 +621,10 @@ export default function RideAnalysis(props: Props) {
                             0:00
                           </T>
                           <T size={11} c={index != null ? white : muted}>
-                            {time(index ?? Math.floor(rows.length / 2))}
+                            {clock(index ?? Math.floor(rows.length / 2))}
                           </T>
                           <T size={11} c={muted}>
-                            {time(rows.length)}
+                            {clock(rows.length)}
                           </T>
                         </View>
                       </View>

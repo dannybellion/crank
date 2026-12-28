@@ -30,6 +30,13 @@ export function duration(seconds: number) {
     ? m + ' min'
     : Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + (m % 60) + 'm' : '');
 }
+export function clock(seconds: number) {
+  const m = Math.floor(seconds / 60),
+    s = pad(seconds % 60);
+  return m < 60
+    ? m + ':' + s
+    : Math.floor(m / 60) + ':' + pad(m % 60) + ':' + s;
+}
 export type Recording = {
   id: string;
   session?: string;
