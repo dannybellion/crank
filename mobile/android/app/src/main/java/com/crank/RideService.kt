@@ -20,7 +20,7 @@ import java.io.File
 import org.json.*
 
 class RidePackage : ReactPackage {
-    override fun createNativeModules(c: ReactApplicationContext) = listOf(RideModule(c), RiderAuth(c))
+    override fun createNativeModules(c: ReactApplicationContext) = listOf(RideModule(c), RiderAuth(c), Updater(c))
 
     override fun createViewManagers(c: ReactApplicationContext) = emptyList<ViewManager<*, *>>()
 }
@@ -165,6 +165,9 @@ class RideService : Service() {
     var bike: Bike? = null
     var strap: Bike? = null
     var paused = false
+    var autoPaused = false
+    // When the rider last stopped, or while auto-paused, started pedalling.
+    var pedalChange = 0L
     var sim = false
     var notice = ""
     var power = 0
@@ -213,6 +216,7 @@ class RideService : Service() {
             .put("strapReady", strap?.ready == true)
             .put("trainerReady", sim || bike?.ready == true)
             .put("paused", paused)
+            .put("autoPaused", paused && autoPaused)
             .put("sim", sim)
             .put("edits", edits)
             .put("heartTrace", JSONArray(heartTrace.subList(traceFrom.coerceIn(0, heartTrace.size), heartTrace.size)))
@@ -276,8 +280,7 @@ class RideService : Service() {
             strap = replacement
             hr = 0
         } else {
-            paused = true
-            next = 0
+            pause(true)
             watts = 0
             power = 0
             rpm = 0
@@ -292,6 +295,28 @@ class RideService : Service() {
         replacement?.connect()
     }
 
+    fun pause(on: Boolean, auto: Boolean = false) {
+        paused = on
+        autoPaused = auto
+        pedalChange = 0
+        next = 0
+        if (!on) {
+            notice = ""
+            bike?.lastData = SystemClock.elapsedRealtime()
+        }
+    }
+
+    // Stop the ride after three seconds without power and carry on once the rider
+    // pedals again. A ride paused by hand waits for the resume button.
+    fun watchPedals(now: Long) {
+        if (sim || bike?.ready != true || (paused && !autoPaused) || (power > 0) != paused) {
+            pedalChange = 0
+            return
+        }
+        if (pedalChange == 0L) pedalChange = now
+        else if (now - pedalChange > (if (paused) 800 else 3000)) pause(!paused, !paused)
+    }
+
     fun action(op: String) {
         if (ending) return
         if (op == "skip" || (op == "repeat" && at > 0)) {
@@ -300,12 +325,7 @@ class RideService : Service() {
         when (op) {
             "pause" -> {
                 if (paused && !sim && bike?.ready != true) return
-                paused = !paused
-                if (!paused) {
-                    notice = ""
-                    bike?.lastData = SystemClock.elapsedRealtime()
-                }
-                next = 0
+                pause(!paused)
             }
             "plus" -> percent = minOf(150, percent + 1)
             "minus" -> percent = maxOf(50, percent - 1)
@@ -375,6 +395,7 @@ class RideService : Service() {
         object : Runnable {
             override fun run() {
                 val now = SystemClock.elapsedRealtime()
+                watchPedals(now)
                 update()
                 if (!paused && (sim || bike?.ready == true) && now >= next) {
                     if (origin == 0L) {
@@ -558,7 +579,9 @@ class RideService : Service() {
         rpmLabel.text = "$rpm rpm"
         percentLabel.text = "$percent%"
         graph.status =
-            if (!sim && bike?.ready != true) "Connecting…" else if (paused) "Paused" else ""
+            if (!sim && bike?.ready != true) "Connecting…" else if (paused && autoPaused) "Pedal to resume"
+            else if (paused) "Paused"
+            else ""
         graph.refresh()
     }
 

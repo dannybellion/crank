@@ -50,6 +50,8 @@ import {
   CalendarPlus,
 } from 'lucide-react-native';
 import Chart from './Chart';
+import Pager from './Pager';
+import { installed, useUpdate } from './update';
 import RideAnalysis from './RideAnalysis';
 import { heart } from './Palette';
 import Library from './Library';
@@ -62,7 +64,15 @@ import {
   rideMetrics,
   withSessionDate,
 } from './calendar';
-import { initial, stats, target, Workout, Plan, Session } from './training';
+import {
+  initial,
+  stats,
+  target,
+  intervalLabel,
+  Workout,
+  Plan,
+  Session,
+} from './training';
 import {
   bg,
   panel,
@@ -325,38 +335,70 @@ function Player({
     </View>
   );
   const padding = small ? 14 : width > 980 ? 44 : 20;
-  const rowWidth = Math.min(
-    580,
-    (width - insets.left - insets.right - 2 * padding) *
-      (horizontal ? 0.65 : 1),
-  );
-  const stacked = rowWidth < 316;
-  const actionWidth = stacked
-    ? (rowWidth - 12) / 3
-    : (rowWidth - 48 - 18 - 10) / 5;
   const actionHeight = small ? 48 : 56;
   const miniNeedsHelp = android && r.mini && (!allowed || r.overlayFailed);
-  const cue = r.notice || (r.paused ? 'Ready when you are' : s.message);
+  const interval = useMemo(
+    () => intervalLabel(r.steps, r.ftp, r.index),
+    [r.steps, r.ftp, r.index],
+  );
+  const chart = {
+    w: workout,
+    f: r.ftp,
+    height: small
+      ? Math.max(46, available - 308)
+      : Math.min(
+          300,
+          horizontal
+            ? available * 0.28
+            : Math.max(76, Math.min(available * 0.2, available - 605)),
+        ),
+    progress: r.elapsed,
+    edits: r.edits,
+    trace: r.trace,
+    heartTrace: r.heartTrace,
+  };
+  const cue =
+    r.notice ||
+    (r.autoPaused
+      ? 'Start pedalling to resume'
+      : r.paused
+      ? 'Ready when you are'
+      : s.message);
   const cadence = !r.notice && !r.paused && s.cadence;
-  const control = (op: string, Icon: any, hint: string, intensity = false) => (
+  const upcoming = n
+    ? (n.free
+        ? 'Free ride'
+        : Math.round((target(n, r.ftp, 0) * r.percent) / 100) + ' W') +
+      ' · ' +
+      clock(n.seconds)
+    : 'Finish';
+  const control = (
+    hint: string,
+    on: () => void,
+    Icon: any,
+    { plain = false, primary = false } = {},
+  ) => (
     <Pressable
       accessibilityLabel={hint}
       accessibilityRole="button"
-      onPress={act(op)}
+      onPress={on}
       style={({ pressed }) => ({
-        width:
-          intensity && stacked
-            ? (rowWidth - 48) / 2
-            : actionWidth + (op === 'extend' && !stacked ? 10 : 0),
+        flex: 1,
         height: actionHeight,
-        backgroundColor: pressed ? raised : intensity ? 'transparent' : panel,
+        backgroundColor: primary
+          ? blue
+          : pressed
+          ? raised
+          : plain
+          ? 'transparent'
+          : panel,
         borderRadius: 13,
         alignItems: 'center',
         justifyContent: 'center',
       })}
     >
       {Icon ? (
-        <Icon strokeWidth={2} color={white} size={24} />
+        <Icon strokeWidth={2} color={primary ? bg : white} size={24} />
       ) : (
         <T b c={white} size={15} lines={1} fixed>
           +1 min
@@ -471,6 +513,11 @@ function Player({
             {stat('Power', r.power, 'W', lime, big)}
             {time}
           </View>
+          <View accessible accessibilityLabel={'Next, ' + upcoming}>
+            <T size={small ? 14 : 16} c={muted} lines={1} b>
+              {upcoming}
+            </T>
+          </View>
           {!small && (
             <View
               style={{
@@ -514,141 +561,117 @@ function Player({
         {horizontal && aux}
       </View>
       {!horizontal && aux}
-      <View style={{ gap: small ? 1 : 5 }}>
-        <View style={css.space}>
-          {label(
-            waiting
-              ? 'Connecting'
-              : r.paused
-              ? 'Paused'
-              : 'Interval  ' + (r.index + 1) + ' / ' + r.steps.length,
-            blue,
-          )}
-          <T size={12} c={muted}>
-            {clock(r.elapsed)} elapsed
-          </T>
-        </View>
-        {!!cue && (
-          <T b size={small ? 14 : 17} lines={2}>
-            {cue}
-          </T>
-        )}
-        {miniNeedsHelp && (
-          <Pressable onPress={showMini} accessibilityRole="button" hitSlop={5}>
-            <T b size={13} c={blue}>
-              {allowed
-                ? 'Retry floating player'
-                : 'Allow floating player in Android settings'}
+      {(!!cue || miniNeedsHelp || !!cadence) && (
+        <View style={{ gap: small ? 1 : 5 }}>
+          {!!cue && (
+            <T b size={small ? 14 : 17} lines={2}>
+              {cue}
             </T>
-          </Pressable>
-        )}
-        {!!cadence && (
-          <T size={small ? 12 : 14} c={muted}>
-            Aim for {cadence.join('–')} rpm
-          </T>
-        )}
-      </View>
-      <View style={{ gap: 7 }}>
-        <Chart
-          w={workout}
-          f={r.ftp}
-          height={
-            small
-              ? Math.max(46, available - 293)
-              : Math.min(
-                  300,
-                  horizontal
-                    ? available * 0.28
-                    : Math.max(76, Math.min(available * 0.18, available - 595)),
-                )
-          }
-          progress={r.elapsed}
-          edits={r.edits}
-          trace={r.trace}
-          heartTrace={r.heartTrace}
-        />
+          )}
+          {miniNeedsHelp && (
+            <Pressable
+              onPress={showMini}
+              accessibilityRole="button"
+              hitSlop={5}
+            >
+              <T b size={13} c={blue}>
+                {allowed
+                  ? 'Retry floating player'
+                  : 'Allow floating player in Android settings'}
+              </T>
+            </Pressable>
+          )}
+          {!!cadence && (
+            <T size={small ? 12 : 14} c={muted}>
+              Aim for {cadence.join('–')} rpm
+            </T>
+          )}
+        </View>
+      )}
+      <View>
+        <Pager
+          width={width - insets.left - insets.right - 2 * padding}
+          titles={['Whole session', 'Five minutes around now']}
+          dotHeight={small ? 16 : 24}
+        >
+          {[
+            <Chart key="all" {...chart} />,
+            <Chart key="near" {...chart} around={150} />,
+          ]}
+        </Pager>
         <View style={css.space}>
-          <T size={13} c={muted}>
-            {n
-              ? 'Next   ' +
-                (n.free
-                  ? 'Free ride'
-                  : Math.round((target(n, r.ftp, 0) * r.percent) / 100) +
-                    ' W') +
-                '  ·  ' +
-                clock(n.seconds)
-              : 'Final interval'}
+          <View
+            accessible
+            accessibilityLabel={clock(r.elapsed) + ' elapsed'}
+            style={css.grow}
+          >
+            <T b size={16}>
+              {clock(r.elapsed)}
+            </T>
+          </View>
+          <T b size={15} c={blue}>
+            {waiting ? 'Connecting' : r.paused ? 'Paused' : interval}
           </T>
-          <T size={13} c={muted}>
-            {clock(total - progress)} left
-          </T>
+          <View
+            accessible
+            accessibilityLabel={clock(total - progress) + ' left'}
+            style={[css.grow, { alignItems: 'flex-end' }]}
+          >
+            <T b size={16}>
+              {clock(total - progress)}
+            </T>
+          </View>
         </View>
       </View>
       <View
         style={{
           flexDirection: horizontal ? 'row' : 'column',
-          gap: small ? 10 : 12,
-          alignItems: 'center',
-          justifyContent: 'center',
+          gap: 8,
+          width: '100%',
+          maxWidth: horizontal ? 1000 : 580,
+          alignSelf: 'center',
         }}
       >
         <View
           style={{
-            ...css.space,
-            width: rowWidth,
-            flexWrap: 'wrap',
-            rowGap: 6,
+            ...css.row,
+            flex: horizontal ? 1 : undefined,
+            gap: 0,
+            borderRadius: 13,
+            backgroundColor: panel,
           }}
         >
-          <View
-            style={{
-              ...css.row,
-              gap: 0,
-              borderRadius: 13,
-              backgroundColor: panel,
-            }}
+          {control('Lower intensity', act('minus'), Minus, { plain: true })}
+          <T
+            b
+            size={18}
+            fixed
+            lines={1}
+            style={{ width: 64, textAlign: 'center' }}
           >
-            {control('minus', Minus, 'Lower intensity', true)}
-            <T
-              b
-              size={16}
-              fixed
-              lines={1}
-              style={{ width: 48, textAlign: 'center' }}
-            >
-              {r.percent}%
-            </T>
-            {control('plus', Plus, 'Raise intensity', true)}
-          </View>
-          {control('repeat', RotateCcw, 'Restart interval')}
-          {control('extend', null, 'Add one minute')}
-          {control('skip', SkipForward, 'Skip interval')}
+            {r.percent}%
+          </T>
+          {control('Raise intensity', act('plus'), Plus, { plain: true })}
         </View>
-        <Btn
-          icon={waiting ? Bluetooth : r.paused ? Play : Pause}
-          primary
-          title={
-            waiting
-              ? r.trainerDetails
-                ? 'Trainer details'
-                : 'Bluetooth devices'
-              : r.paused
-              ? 'Resume ride'
-              : 'Pause ride'
-          }
-          on={
-            waiting
-              ? r.trainerDetails
-                ? showTrainer
-                : bluetooth
-              : act('pause')
-          }
-          style={{
-            width: horizontal ? '30%' : '100%',
-            height: actionHeight,
-            maxWidth: horizontal ? 330 : 580,
-          }}
-        />
+        <View style={{ ...css.row, flex: horizontal ? 1 : undefined, gap: 8 }}>
+          {control('Restart interval', act('repeat'), RotateCcw)}
+          {control('Add one minute', act('extend'), null)}
+          {control('Skip interval', act('skip'), SkipForward)}
+          {/* Rarely needed mid-ride, so it only stands out when it's the way on. */}
+          {waiting
+            ? control(
+                r.trainerDetails ? 'Trainer details' : 'Choose trainer',
+                r.trainerDetails ? showTrainer : bluetooth,
+                Bluetooth,
+                { primary: true },
+              )
+            : control(
+                r.paused ? 'Resume ride' : 'Pause ride',
+                act('pause'),
+                r.paused ? Play : Pause,
+                { primary: r.paused },
+              )}
+        </View>
       </View>
     </ScrollView>
   );
@@ -668,6 +691,7 @@ function Home({
     (id: string) => request('ride/' + id),
     [request],
   );
+  const updater = useUpdate();
   const cacheKey = account.key('cache'),
     devicesKey = account.key('devices'),
     pendingPrefix = account.key('ride:');
@@ -1359,7 +1383,12 @@ function Home({
     const avg = (i: number) =>
       Math.round(rows.reduce((n, s) => n + s[i], 0) / rows.length);
     const { np, tss } = rideMetrics(rows, summary.ftp);
-    body = (
+    const unsent =
+      record &&
+      !summary.sim &&
+      (['Failed', 'On device'].includes(record.status) ||
+        (connected && !['Simulation', 'Synced'].includes(record.status)));
+    const top = (
       <>
         {detailsOpen && (
           <View style={{ gap: 5 }}>
@@ -1385,17 +1414,34 @@ function Home({
             </T>
           </View>
         )}
-        {summary.sim ? (
-          <T c={muted} size={13}>
-            Simulation
-          </T>
-        ) : record?.status === 'Failed' ? (
-          <T c={red}>Intervals.icu sync failed</T>
-        ) : record?.status === 'On device' ? (
-          <T c={muted} size={13}>
-            Saved on this device
-          </T>
-        ) : null}
+        {(summary.sim || unsent) && (
+          <View style={css.space}>
+            <T
+              c={record?.status === 'Failed' ? red : muted}
+              size={13}
+              style={{ flexShrink: 1 }}
+            >
+              {summary.sim
+                ? 'Simulation'
+                : record?.status === 'Failed'
+                ? 'Intervals.icu sync failed'
+                : record?.status === 'On device'
+                ? 'Saved on this device'
+                : 'Not on Intervals.icu yet'}
+            </T>
+            {connected && unsent && (
+              <Btn
+                small
+                title="Retry sync"
+                on={() =>
+                  request('retry', { id: summary.id })
+                    .then(refresh)
+                    .catch(notify)
+                }
+              />
+            )}
+          </View>
+        )}
         <View
           style={{
             ...css.row,
@@ -1418,27 +1464,19 @@ function Home({
             </View>
           ))}
         </View>
-        <RideAnalysis
-          key={summary.id}
-          ride={summary}
-          np={np}
-          rides={rides}
-          fetchRide={fetchRide}
-          cacheKey={account.key('powerCurves')}
-          online={status === 'Synced'}
-        />
-        {connected &&
-          record &&
-          !['Simulation', 'Synced'].includes(record.status) && (
-            <Btn
-              title="Retry sync"
-              on={() =>
-                request('retry', { id: summary.id }).then(refresh).catch(notify)
-              }
-            />
-          )}
-        <Btn primary title="Done" on={() => home(0)} />
       </>
+    );
+    body = (
+      <RideAnalysis
+        key={summary.id}
+        header={top}
+        ride={summary}
+        np={np}
+        rides={rides}
+        fetchRide={fetchRide}
+        cacheKey={account.key('powerCurves')}
+        online={status === 'Synced'}
+      />
     );
   } else if (page === 'devices') body = deviceSettings;
   else if (page === 'plan')
@@ -1774,6 +1812,32 @@ function Home({
             </View>
           </>
         )}
+        {!!installed && (
+          <View style={[css.card, css.space]}>
+            <View style={css.grow}>
+              <T b>Crank {installed}</T>
+              <T size={13} c={muted}>
+                {updater.update
+                  ? updater.update.version + ' is ready to install'
+                  : 'Updates come from GitHub'}
+              </T>
+            </View>
+            <Btn
+              small
+              title={updater.update ? updater.title : 'Check for updates'}
+              on={() =>
+                updater.update
+                  ? updater.install()
+                  : updater
+                      .check()
+                      .then(
+                        found => found || Alert.alert('Crank is up to date'),
+                      )
+                      .catch(notify)
+              }
+            />
+          </View>
+        )}
       </>
     );
   return (
@@ -1843,15 +1907,32 @@ function Home({
           </Pressable>
         </View>
       )}
-      {tab === 0 && !header ? (
+      {updater.update && !header && tab !== 2 && (
+        <View
+          style={{
+            ...css.space,
+            marginHorizontal: 20,
+            marginBottom: 10,
+            paddingLeft: 14,
+            padding: 8,
+            borderRadius: 14,
+            backgroundColor: panel,
+          }}
+        >
+          <T b>Crank {updater.update.version} is ready</T>
+          <Btn
+            small
+            title={updater.title}
+            hint={'Update Crank to ' + updater.update.version}
+            on={updater.install}
+          />
+        </View>
+      )}
+      {summary || (tab === 0 && !header) ? (
         body
       ) : (
         <ScrollView
-          key={
-            summary
-              ? 'summary'
-              : page || (tab === 1 ? library.group || 'library' : tab)
-          }
+          key={page || (tab === 1 ? library.group || 'library' : tab)}
           keyboardShouldPersistTaps="handled"
           refreshControl={
             <RefreshControl

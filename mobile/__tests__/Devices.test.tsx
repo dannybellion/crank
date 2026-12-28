@@ -60,6 +60,17 @@ jest.mock(
   () => new Proxy({}, { get: (_, key) => String(key) }),
 );
 
+jest.mock('../update', () => ({
+  installed: '1.8.0',
+  useUpdate: () => ({
+    update: { version: '1.9.0', url: '' },
+    title: 'Update',
+    install: mockInstall,
+    check: jest.fn(),
+  }),
+}));
+const mockInstall = jest.fn();
+
 const trainer = { id: 'bike', name: 'KICKR CORE' };
 let app: ReactTestRenderer;
 const button = (title: string) =>
@@ -166,7 +177,7 @@ it('shows a saved trainer after scanning again and explains simulation', async (
   expect(texts()).toContain('Connects when you start a ride.');
 });
 
-it('shows a plain interval count, preserves real cues and sends the right ride actions', async () => {
+it('hides the count on an endurance ride, preserves real cues and sends the right ride actions', async () => {
   const step = { seconds: 120, ftp: 70 };
   const ride = {
     active: true,
@@ -193,7 +204,8 @@ it('shows a plain interval count, preserves real cues and sends the right ride a
       jest.advanceTimersByTime(500);
     });
   await tick();
-  expect(texts()).toContain('INTERVAL  3 / 4');
+  expect(texts().filter(t => /interval \d/i.test(String(t)))).toEqual([]);
+  expect(texts()).toContain('182 W · 02:00');
   expect(texts()).not.toContain('Hold a smooth cadence');
   expect(texts()).toContain('01:50');
   for (const [title, op] of [
@@ -209,6 +221,11 @@ it('shows a plain interval count, preserves real cues and sends the right ride a
   Object.assign(step, { message: 'Stay seated' });
   await tick();
   expect(texts()).toContain('Stay seated');
+  Object.assign(ride, { paused: true, autoPaused: true });
+  await tick();
+  expect(texts()).toContain('Start pedalling to resume');
+  expect(button('Resume ride')).toBeDefined();
+  Object.assign(ride, { paused: false, autoPaused: false });
   ride.notice = 'Trainer disconnected';
   await tick();
   expect(texts()).toContain('Trainer disconnected');
@@ -278,7 +295,7 @@ it('keeps the warm-up and reaches the cursor after 31:51 and 50:00, including a 
     await act(async () => {
       jest.advanceTimersByTime(500);
     });
-    const line = app.root.findByProps({ strokeWidth: 2.2 });
+    const line = app.root.findAllByProps({ strokeWidth: 2.2 })[0];
     return line.props.points
       .split(' ')
       .map((pair: string) => pair.split(',').map(Number));
@@ -288,7 +305,7 @@ it('keeps the warm-up and reaches the cursor after 31:51 and 50:00, including a 
   Object.assign(ride, { at: 1671, elapsed: 1911 });
   const middle = await plot();
   expect(middle[0]).toEqual(first[0]);
-  const hr = app.root.findByProps({ stroke: heart }).props.d;
+  const hr = app.root.findAllByProps({ stroke: heart })[0].props.d;
   expect(hr.startsWith('M0.00 ')).toBe(true);
   expect(hr.split('M')).toHaveLength(3);
   expect(hr).toContain('L382.00 ');
@@ -328,13 +345,14 @@ it('keeps earlier power aligned after skipping or restarting an interval', async
     await act(async () => {
       jest.advanceTimersByTime(500);
     });
-    const line = app.root.findByProps({ strokeWidth: 2.2 });
+    const line = app.root.findAllByProps({ strokeWidth: 2.2 })[0];
     const points = line.props.points.split(' ');
     expect(Number(points[0].split(',')[0])).toBe(0);
     expect(Number(points[points.length - 1].split(',')[0])).toBeCloseTo(end);
-    expect(app.root.findByProps({ stroke: '#ecf3ff' }).props.x1).toBeCloseTo(
-      end,
-    );
+    const [whole, near] = app.root.findAllByProps({ stroke: '#ecf3ff' });
+    expect(whole.props.x1).toBeCloseTo(end);
+    // The close-up keeps the rider's position in the middle.
+    expect(near.props.x1).toBe(300);
   }
   // Skip at 30 s, then ride 10 s of the final 120 s. 40/150 of the graph.
   await checkLine(160);
@@ -529,14 +547,19 @@ it('opens a planned workout and a recorded ride straight from the same calendar 
     analysis
       .findAllByType(View)
       .find(v => v.props.onLayout)!
-      .props.onLayout({ nativeEvent: { layout: { width: 354 } } });
+      .props.onLayout({ nativeEvent: { layout: { width: 354, height: 400 } } });
   });
   expect(texts()).not.toContain('Tap the chart for readings at any point.');
   expect(button('Chart options')).toBeUndefined();
   for (const name of ['Power', 'Target', 'Heart rate', 'EF'])
     expect(texts()).toContain(name);
   expect(button('Power curve')).toBeDefined();
-  await press(button('Done')!);
+  // The card shows a few numbers at rest and opens to all of them.
+  expect(button('Ride stats')!.props.accessibilityState.expanded).toBe(false);
+  expect(texts()).toContain('EF');
+  await press(button('Ride stats')!);
+  expect(button('Ride stats')!.props.accessibilityState.expanded).toBe(true);
+  await press(button('Back to calendar')!);
   await press(button('Plan for ' + pretty(now))!);
   expect(texts()).toContain('Plan a ride');
   expect(texts()).toContain(pretty(now));
@@ -635,7 +658,7 @@ it('supports jumping by week and month and returning to today', async () => {
   expect(button('Plan for ' + pretty(add(monday(today), 7)))).toBeDefined();
   await press(button('Show month')!);
   await press(button('Next month')!);
-  const jump = add(today.slice(0, 8) + '01', 40);
+  const jump = add(add(today, 7).slice(0, 8) + '01', 40);
   await press(button(pretty(jump))!);
   expect(button('Plan for ' + pretty(jump))).toBeDefined();
   await press(button('Today')!);
@@ -853,10 +876,7 @@ it('replaces sensors from the player without starting or finishing a second ride
 });
 
 it('loads past power only on the curve page and reuses the per-rider cache offline', async () => {
-  const samples = [
-    [0, 123, 89, 0, 120, 0],
-    [1, 125, 89, 0, 120, 0],
-  ];
+  const samples = Array.from({ length: 20 }, (_, i) => [i, 124, 89, 0, 120, 0]);
   const ride = {
     id: 'selected',
     started: Date.now(),
@@ -875,8 +895,7 @@ it('loads past power only on the curve page and reuses the per-rider cache offli
   const cacheKey = prefix + 'powerCurves';
   const fetchRide = jest.fn(async () => ({
     samples: [
-      [0, 243, 91, 129, 240, 0],
-      [1, 245, 91, 129, 240, 0],
+      ...Array.from({ length: 20 }, (_, i) => [i, 244, 91, 129, 240, 0]),
     ],
   }));
   for (const online of [true, false]) {
@@ -897,7 +916,9 @@ it('loads past power only on the curve page and reuses the per-rider cache offli
       panel.root
         .findAllByType(View)
         .find(v => v.props.onLayout)!
-        .props.onLayout({ nativeEvent: { layout: { width: 354 } } });
+        .props.onLayout({
+          nativeEvent: { layout: { width: 354, height: 400 } },
+        });
     });
     expect(fetchRide).toHaveBeenCalledTimes(online ? 0 : 1);
     expect(
@@ -953,7 +974,7 @@ it('opens Efficiency Factor across earlier rides from the ride summary', async (
     panel.root
       .findAllByType(View)
       .find(v => v.props.onLayout)!
-      .props.onLayout({ nativeEvent: { layout: { width: 354 } } });
+      .props.onLayout({ nativeEvent: { layout: { width: 354, height: 400 } } });
   });
   const find = (label: string) =>
     panel.root
@@ -967,4 +988,17 @@ it('opens Efficiency Factor across earlier rides from the ride summary', async (
   });
   expect(chart().props.accessibilityValue.text).toBe('13 Dec 1.40');
   await act(async () => panel.unmount());
+});
+
+it('offers a new version from the calendar and from Settings', async () => {
+  expect(texts()).toContainEqual(['Crank ', '1.9.0', ' is ready']);
+  await press(button('Update Crank to 1.9.0')!);
+  await press(
+    app.root
+      .findAllByProps({ accessibilityRole: 'tab' })
+      .filter(p => p.props.onPress)[2],
+  );
+  expect(texts()).toContain('1.9.0 is ready to install');
+  await press(button('Update')!);
+  expect(mockInstall).toHaveBeenCalledTimes(2);
 });

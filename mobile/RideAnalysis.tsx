@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Pressable, View, ScrollView, StyleSheet } from 'react-native';
 import Store from '@react-native-async-storage/async-storage';
 import Svg, { Path, Line, Circle } from 'react-native-svg';
@@ -6,6 +6,8 @@ import { css, blue, heart, lime, muted, edge, white, T } from './Edition';
 import { Recording } from './calendar';
 import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import Chart from './Chart';
+import Pager from './Pager';
+import Sheet, { peek } from './Sheet';
 import {
   Curve,
   bestCurve,
@@ -18,6 +20,7 @@ import {
 } from './analysis';
 
 type Props = {
+  header?: React.ReactNode;
   ride: Recording & { samples: number[][] };
   rides: Recording[];
   fetchRide: (id: string) => Promise<{ samples: number[][] }>;
@@ -256,10 +259,12 @@ function PowerCurve({
   curve,
   history,
   width,
+  height,
 }: {
   curve: Curve;
   history: ReturnType<typeof useHistory>;
   width: number;
+  height: number;
 }) {
   const [picked, pick] = useState<number>();
   const last = curve.reduce<number>((n, w, i) => (w == null ? n : i), 0);
@@ -270,11 +275,13 @@ function PowerCurve({
       v => Math.ceil((v || 0) / 50) * 50,
     ),
   );
+  const shortest = durations[0];
   const x = (i: number) =>
-    (Math.log(durations[i]) / Math.log(Math.max(2, durations[last]))) *
+    (Math.log(durations[i] / shortest) /
+      Math.log(Math.max(2, durations[last] / shortest))) *
       (width - 10) +
     5;
-  const y = (v: number) => 149 - (v / ceiling) * 144;
+  const y = (v: number) => height - 6 - (v / ceiling) * (height - 11);
   const line = (values: Curve, color: string) => {
     const d = values
       .slice(0, last + 1)
@@ -308,7 +315,7 @@ function PowerCurve({
   for (const [i, d] of durations.entries())
     if (
       i < last &&
-      [5, 15, 30, 60, 300, 600, 1200, 3600, 7200, 14400].includes(d) &&
+      [30, 60, 300, 600, 1200, 3600, 7200, 14400].includes(d) &&
       x(i) - x(ticks[ticks.length - 1]) > 42 &&
       x(last) - x(i) > 46
     )
@@ -383,7 +390,7 @@ function PowerCurve({
         }}
       >
         <View pointerEvents="none">
-          <Svg width={width} height={155}>
+          <Svg width={width} height={height}>
             {[0, 0.5, 1].map(k => (
               <Line
                 key={k}
@@ -397,7 +404,7 @@ function PowerCurve({
               x1={x(selected)}
               x2={x(selected)}
               y1={3}
-              y2={149}
+              y2={height - 6}
               stroke={muted}
               strokeDasharray="3 4"
             />
@@ -437,13 +444,11 @@ const divider = {
 };
 
 export default function RideAnalysis(props: Props) {
-  const { ride, np } = props;
+  const { ride, np, header } = props;
   const { samples: rows, ftp } = ride;
-  const [width, resize] = useState(0),
-    [page, setPage] = useState(0),
-    [load, enable] = useState(false);
+  const [{ width, height }, resize] = useState({ width: 0, height: 0 });
+  const [load, enable] = useState(false);
   const [index, inspect] = useState<number>();
-  const scroller = useRef<ScrollView>(null);
   const signals = useMemo(() => rideSignals(rows), [rows]);
   const curve = useMemo(() => powerCurve(rows), [rows]);
   const history = useHistory(props, load);
@@ -466,206 +471,220 @@ export default function RideAnalysis(props: Props) {
         : undefined,
     [efficiency, hasHR],
   );
-  function go(i: number, scroll = true) {
-    setPage(i);
-    if (i === 1) enable(true);
-    if (scroll) scroller.current?.scrollTo({ x: i * width, animated: true });
-  }
   const sample = index != null ? rows[index] : null;
+  // The chart takes the space left by its readings, time axis and page dots.
+  const chartHeight = Math.max(120, height - 42 - 7 - 18 - 36);
+  const stats: string[][] = [
+    ['Normalised power', Math.round(np) + ' W'],
+    ['Intensity Factor', (np / ftp).toFixed(2)],
+    ['Work', signals.work + ' kJ'],
+    [
+      'Average target',
+      watts(Math.round(rows.reduce((n, r) => n + r[4], 0) / rows.length)),
+    ],
+    [
+      'Average cadence',
+      Math.round(rows.reduce((n, r) => n + r[2], 0) / rows.length) + ' rpm',
+    ],
+    ...(hasHR
+      ? [
+          ['Average heart rate', signals.meanHR + ' bpm'],
+          ['Peak heart rate', signals.peak + ' bpm'],
+        ]
+      : []),
+  ];
+  const lost =
+    drift == null ? '' : (Math.round(drift * 10) / 10 || 0).toFixed(1) + '%';
+  const glance = [
+    ...(ef == null ? [] : [['EF', ef.toFixed(2)]]),
+    ...(lost ? [['Decoupling', lost]] : []),
+    ['Norm. power', stats[0][1]],
+    ['Intensity', stats[1][1]],
+    ['Work', stats[2][1]],
+  ].slice(0, 3);
   return (
-    <>
-      <View
-        style={{ gap: 5 }}
-        onLayout={e => resize(Math.floor(e.nativeEvent.layout.width))}
-      >
-        {width > 0 && (
-          <ScrollView
-            horizontal
-            pagingEnabled
-            directionalLockEnabled
-            showsHorizontalScrollIndicator={false}
-            ref={scroller}
-            style={{ width }}
-            key={width}
-            contentOffset={{ x: page * width, y: 0 }}
-            onMomentumScrollEnd={e =>
-              go(e.nativeEvent.contentOffset.x > width / 2 ? 1 : 0, false)
-            }
-          >
-            <View style={{ width, gap: 7 }}>
-              <View style={{ ...css.space, minHeight: 42 }}>
-                <Key color={lime} name={sample ? watts(sample[1]) : 'Power'} />
-                <Key color={blue} name={sample ? watts(sample[4]) : 'Target'} />
-                {hasHR && (
-                  <Key
-                    color={heart}
-                    name={
-                      sample
-                        ? sample[3]
-                          ? sample[3] + ' bpm'
-                          : '—'
-                        : 'Heart rate'
-                    }
-                  />
-                )}
-                {overlay && (
-                  <Key
-                    color={violet}
-                    name={
-                      index != null
-                        ? Number.isFinite(efficiency[index])
-                          ? efficiency[index].toFixed(2)
-                          : '—'
-                        : 'EF'
-                    }
-                  />
-                )}
-              </View>
-              <Pressable
-                accessibilityHint="Tap the chart for readings at a point in the ride."
-                accessibilityLabel="Inspect ride profile"
-                onPress={e =>
-                  inspect(
-                    Math.max(
-                      0,
-                      Math.min(
-                        rows.length - 1,
-                        Math.floor(
-                          (e.nativeEvent.locationX / width) * rows.length,
-                        ),
-                      ),
-                    ),
-                  )
-                }
+    <View style={styles.page}>
+      <ScrollView contentContainerStyle={styles.content}>
+        {header}
+        <View
+          style={styles.chart}
+          onLayout={e =>
+            resize({
+              width: Math.floor(e.nativeEvent.layout.width),
+              height: Math.floor(e.nativeEvent.layout.height),
+            })
+          }
+        >
+          {width > 0 && (
+            <View style={StyleSheet.absoluteFill}>
+              <Pager
+                width={width}
+                titles={['Ride profile', 'Power curve']}
+                onPage={i => i === 1 && enable(true)}
               >
-                <View pointerEvents="none">
-                  <Chart
-                    w={{ id: '', name: '', steps: [] }}
-                    samples={rows}
-                    f={ftp}
-                    height={155}
-                    overlay={overlay}
-                    cursor={index}
-                  />
-                  <View style={{ ...css.space, height: 18 }}>
-                    <T size={11} c={muted}>
-                      0:00
-                    </T>
-                    <T size={11} c={index != null ? white : muted}>
-                      {time(index ?? Math.floor(rows.length / 2))}
-                    </T>
-                    <T size={11} c={muted}>
-                      {time(rows.length)}
-                    </T>
-                  </View>
-                </View>
-              </Pressable>
+                {[
+                  <View key="profile" style={{ gap: 7 }}>
+                    <View style={{ ...css.space, minHeight: 42 }}>
+                      <Key
+                        color={lime}
+                        name={sample ? watts(sample[1]) : 'Power'}
+                      />
+                      <Key
+                        color={blue}
+                        name={sample ? watts(sample[4]) : 'Target'}
+                      />
+                      {hasHR && (
+                        <Key
+                          color={heart}
+                          name={
+                            sample
+                              ? sample[3]
+                                ? sample[3] + ' bpm'
+                                : '—'
+                              : 'Heart rate'
+                          }
+                        />
+                      )}
+                      {overlay && (
+                        <Key
+                          color={violet}
+                          name={
+                            index != null
+                              ? Number.isFinite(efficiency[index])
+                                ? efficiency[index].toFixed(2)
+                                : '—'
+                              : 'EF'
+                          }
+                        />
+                      )}
+                    </View>
+                    <Pressable
+                      accessibilityHint="Tap the chart for readings at a point in the ride."
+                      accessibilityLabel="Inspect ride profile"
+                      onPress={e =>
+                        inspect(
+                          Math.max(
+                            0,
+                            Math.min(
+                              rows.length - 1,
+                              Math.floor(
+                                (e.nativeEvent.locationX / width) * rows.length,
+                              ),
+                            ),
+                          ),
+                        )
+                      }
+                    >
+                      <View pointerEvents="none">
+                        <Chart
+                          w={{ id: '', name: '', steps: [] }}
+                          samples={rows}
+                          f={ftp}
+                          height={chartHeight}
+                          overlay={overlay}
+                          cursor={index}
+                        />
+                        <View style={{ ...css.space, height: 18 }}>
+                          <T size={11} c={muted}>
+                            0:00
+                          </T>
+                          <T size={11} c={index != null ? white : muted}>
+                            {time(index ?? Math.floor(rows.length / 2))}
+                          </T>
+                          <T size={11} c={muted}>
+                            {time(rows.length)}
+                          </T>
+                        </View>
+                      </View>
+                    </Pressable>
+                  </View>,
+                  <PowerCurve
+                    key="curve"
+                    width={width}
+                    height={chartHeight}
+                    curve={curve}
+                    history={history}
+                  />,
+                ]}
+              </Pager>
             </View>
-            <PowerCurve width={width} curve={curve} history={history} />
-          </ScrollView>
-        )}
-        <View style={{ ...css.row, gap: 0, justifyContent: 'center' }}>
-          {['Ride profile', 'Power curve'].map((title, i) => (
-            <Pressable
-              key={title}
-              accessibilityRole="button"
-              accessibilityLabel={title}
-              accessibilityState={{ selected: page === i }}
-              onPress={() => go(i)}
-              style={{
-                height: 36,
-                width: 32,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <View
-                style={{
-                  width: page === i ? 17 : 7,
-                  height: 7,
-                  borderRadius: 4,
-                  backgroundColor: page === i ? blue : edge,
-                }}
-              />
-            </Pressable>
-          ))}
-        </View>
-      </View>
-      {ef != null && (
-        <View style={[divider, { gap: 12 }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={'Efficiency Factor ' + ef.toFixed(2)}
-            accessibilityHint="Shows how it compares with earlier rides."
-            accessibilityState={{ expanded: trend }}
-            hitSlop={8}
-            onPress={() => {
-              enable(true);
-              showTrend(!trend);
-            }}
-            style={css.space}
-          >
-            <T c={muted}>Efficiency Factor</T>
-            <View style={{ ...css.row, gap: 6 }}>
-              <T b size={16} c={blue}>
-                {ef.toFixed(2)}
-              </T>
-              {trend ? (
-                <ChevronUp size={18} color={blue} />
-              ) : (
-                <ChevronDown size={18} color={blue} />
-              )}
-            </View>
-          </Pressable>
-          {trend && width > 0 && (
-            <EfficiencyTrend
-              ride={ride}
-              ef={ef}
-              history={history}
-              width={width}
-            />
           )}
         </View>
-      )}
-      {drift != null && (
-        <View style={[css.space, divider]}>
-          <View style={{ gap: 2 }}>
-            <T c={muted}>Aerobic decoupling</T>
-            <T size={12} c={muted}>
-              EF lost from first to second half
+      </ScrollView>
+      <Sheet title="Ride stats" glance={glance}>
+        {ef != null && (
+          <View style={[divider, { gap: 12 }]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={'Efficiency Factor ' + ef.toFixed(2)}
+              accessibilityHint="Shows how it compares with earlier rides."
+              accessibilityState={{ expanded: trend }}
+              hitSlop={8}
+              onPress={() => {
+                enable(true);
+                showTrend(!trend);
+              }}
+              style={css.space}
+            >
+              <T c={muted}>Efficiency Factor</T>
+              <View style={{ ...css.row, gap: 6 }}>
+                <T b size={16} c={blue}>
+                  {ef.toFixed(2)}
+                </T>
+                {trend ? (
+                  <ChevronUp size={18} color={blue} />
+                ) : (
+                  <ChevronDown size={18} color={blue} />
+                )}
+              </View>
+            </Pressable>
+            {trend && width > 0 && (
+              <EfficiencyTrend
+                ride={ride}
+                ef={ef}
+                history={history}
+                width={width}
+              />
+            )}
+          </View>
+        )}
+        {drift != null && (
+          <View style={[css.space, divider]}>
+            <View style={{ gap: 2 }}>
+              <T c={muted}>Aerobic decoupling</T>
+              <T size={12} c={muted}>
+                EF lost from first to second half
+              </T>
+            </View>
+            <T b size={16}>
+              {lost}
             </T>
           </View>
-          <T b size={16}>
-            {(Math.round(drift * 10) / 10 || 0).toFixed(1)}%
-          </T>
-        </View>
-      )}
-      {[
-        ['Normalised power', Math.round(np) + ' W'],
-        ['Intensity Factor', (np / ftp).toFixed(2)],
-        ['Work', signals.work + ' kJ'],
-        [
-          'Average target',
-          watts(Math.round(rows.reduce((n, r) => n + r[4], 0) / rows.length)),
-        ],
-        [
-          'Average cadence',
-          Math.round(rows.reduce((n, r) => n + r[2], 0) / rows.length) + ' rpm',
-        ],
-        ...(hasHR
-          ? [
-              ['Average heart rate', signals.meanHR + ' bpm'],
-              ['Peak heart rate', signals.peak + ' bpm'],
-            ]
-          : []),
-      ].map(([name, value]) => (
-        <View key={name} style={[css.space, divider]}>
-          <T c={muted}>{name}</T>
-          <T b size={16}>
-            {value}
-          </T>
-        </View>
-      ))}
-    </>
+        )}
+        {stats.map(([name, value]) => (
+          <View key={name} style={[css.space, divider]}>
+            <T c={muted}>{name}</T>
+            <T b size={16}>
+              {value}
+            </T>
+          </View>
+        ))}
+      </Sheet>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  page: { flex: 1, overflow: 'hidden' },
+  content: {
+    flexGrow: 1,
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 6,
+    paddingBottom: peek + 4,
+    gap: 16,
+  },
+  chart: { flex: 1, minHeight: 260 },
+});

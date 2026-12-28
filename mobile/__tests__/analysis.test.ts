@@ -9,21 +9,21 @@ import {
 } from '../analysis';
 
 it('compares rolling average watts at matching durations without spanning a pause', () => {
-  const rows = [80, 230, 220, 180, 260, 270].map((w, i) => [
-    i + (i >= 4 ? 15 : 0),
-    w,
+  // Two 20-second efforts with a pause between them.
+  const rows = Array.from({ length: 40 }, (_, i) => [
+    i + (i >= 20 ? 15 : 0),
+    i < 20 ? 220 : 270,
   ]);
   const curve = powerCurve(rows);
-  expect(curve.slice(0, 4)).toEqual([270, 265, 210, null]);
-  const sustained = powerCurve(Array.from({ length: 5 }, (_, i) => [i, 222]));
-  expect(bestCurve([curve, sustained]).slice(0, 5)).toEqual([
+  expect(curve.slice(0, 3)).toEqual([270, 270, null]);
+  const sustained = powerCurve(Array.from({ length: 30 }, (_, i) => [i, 222]));
+  expect(bestCurve([curve, sustained]).slice(0, 4)).toEqual([
     270,
-    265,
-    222,
+    270,
     222,
     null,
   ]);
-  expect(powerCurve([[1, 0]]).slice(0, 2)).toEqual([0, null]);
+  expect(powerCurve([[1, 0]])[0]).toBeNull();
 });
 it('matches brute-force bests including efforts at both ends of the recording', () => {
   const rows = Array.from({ length: 620 }, (_, i) => [

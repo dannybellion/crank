@@ -96,3 +96,49 @@ export function stats(w: Workout, f: number) {
     tss: Math.round((seconds * intensity ** 2) / 36),
   };
 }
+
+// The efforts a rider would count, as [first step, last step]. Neighbouring steps
+// at tempo or above are one effort, so a surge into a VO₂ block isn't two.
+export function efforts(steps: Step[], ftp: number) {
+  const all: { first: number; last: number; seconds: number }[] = [];
+  let resting = true;
+  steps.forEach((s, i) => {
+    const low = Math.min(target(s, ftp, 0), target(s, ftp, s.seconds));
+    if (low < ftp * 0.76) {
+      resting = true;
+      return;
+    }
+    if (resting) all.push({ first: i, last: i, seconds: 0 });
+    const effort = all[all.length - 1];
+    effort.last = i;
+    effort.seconds += s.seconds;
+    resting = false;
+  });
+  // Leave out warm-up openers. They come before a main set of matching efforts
+  // that makes up most of the work, and last no more than half as long. Ladders
+  // and pyramids have no such set, so every rung counts.
+  const work = all.reduce((n, e) => n + e.seconds, 0);
+  let half = 0;
+  const typical = [...all]
+    .sort((a, b) => a.seconds - b.seconds)
+    .find(e => (half += e.seconds) >= work / 2)?.seconds;
+  if (typical) {
+    const matches = (e: (typeof all)[number]) =>
+      Math.abs(e.seconds - typical) <= typical * 0.1;
+    const main = all.filter(matches).reduce((n, e) => n + e.seconds, 0);
+    if (main >= work / 2)
+      while (all[0].seconds <= typical / 2 && !matches(all[0])) all.shift();
+  }
+  return all.map(({ first, last }) => [first, last]);
+}
+
+// One continuous effort, or a steady endurance ride, has nothing to count.
+export function intervalLabel(steps: Step[], ftp: number, index: number) {
+  const list = efforts(steps, ftp);
+  const n = list.length;
+  if (n < 2) return '';
+  const i = list.findIndex(([, last]) => index <= last);
+  if (i < 0) return `${n} / ${n} done`;
+  if (index >= list[i][0]) return `Interval ${i + 1} / ${n}`;
+  return i ? `${i} / ${n} done` : `${n} intervals`;
+}
