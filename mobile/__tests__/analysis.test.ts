@@ -2,7 +2,7 @@ import {
   powerCurve,
   bestCurve,
   decoupling,
-  efficiencyFactor,
+  rideEfficiency,
   previousRides,
   rideSignals,
   durations,
@@ -54,7 +54,7 @@ it('uses the 90 days before the selected ride without simulations or duplicate I
   }));
   expect(previousRides(days, ride).map(r => r.id)).toEqual(['-90', '-2']);
 });
-it('averages W/bpm over 30s and excludes missing HR', () => {
+it('averages efficiency over 30s and excludes missing HR', () => {
   const rows = Array.from({ length: 60 }, (_, i) => [
     i,
     i === 0 ? 300 : 150,
@@ -62,23 +62,34 @@ it('averages W/bpm over 30s and excludes missing HR', () => {
     i === 40 ? 0 : i < 41 ? 100 : 150,
   ]);
   const r = rideSignals(rows);
-  expect(r.efficiency[29]).toBeCloseTo(1.55);
-  expect(r.efficiency[30]).toBe(1.5);
+  expect(r.efficiency[29]).toBeCloseTo((155 / 40) * (80 / 140));
+  expect(r.efficiency[30]).toBeCloseTo((150 / 40) * (80 / 140));
   expect(r.efficiency[40]).toBeNaN();
-  expect(r.efficiency[41]).toBe(1);
+  expect(r.efficiency[41]).toBeCloseTo((150 / 90) * (80 / 140));
   expect(r.meanHR).toBe(116);
   expect(r.peak).toBe(150);
   expect(r.work).toBe(9);
 });
-it('divides normalised power by average heart rate only when the strap covered the ride', () => {
-  const rows = (missing: number) =>
-    Array.from({ length: 100 }, (_, i) => [i, 195, 90, i < missing ? 0 : 130]);
-  expect(efficiencyFactor(rows(0))).toBeCloseTo(1.5);
-  expect(efficiencyFactor(rows(20))).toBeCloseTo(1.5);
-  expect(efficiencyFactor(rows(21))).toBeNull();
-  expect(efficiencyFactor(rows(100))).toBeNull();
+it('gives easy and hard rides the same efficiency at the same fitness', () => {
+  const steady = (watts: number, hr: number) =>
+    rideEfficiency(Array.from({ length: 100 }, (_, i) => [i, watts, 90, hr]));
+  // Plain power / heart rate at 140 bpm.
+  expect(steady(210, 140)).toBeCloseTo(1.5);
+  // Heart rate starts from 60 and rises with power, so these are all one rider.
+  expect(steady(157.5, 120)).toBeCloseTo(1.5);
+  expect(steady(262.5, 160)).toBeCloseTo(1.5);
+  // Twice the power at the same heart rate.
+  expect(steady(420, 140)).toBeCloseTo(3);
+  expect(steady(50, 75)).toBeNull();
 });
-it('reports the share of Efficiency Factor lost in the second half', () => {
+it('needs the strap to have covered most of the ride', () => {
+  const rows = (missing: number) =>
+    Array.from({ length: 100 }, (_, i) => [i, 210, 90, i < missing ? 0 : 140]);
+  expect(rideEfficiency(rows(20))).toBeCloseTo(1.5);
+  expect(rideEfficiency(rows(21))).toBeNull();
+  expect(rideEfficiency(rows(100))).toBeNull();
+});
+it('reports the share of power per heartbeat lost in the second half', () => {
   const ride = (first: number, second: number) =>
     Array.from({ length: 200 }, (_, i) => [
       i,

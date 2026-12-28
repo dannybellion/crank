@@ -720,7 +720,7 @@ function Home({
   const { width } = useWindowDimensions(),
     wide = width > 700;
   const [library, browse] = useState<LibraryFilter>({ query: '' });
-  const [past, setPast] = useState<HistoryView>({ range: '3M', day: null });
+  const [past, setPast] = useState<HistoryView>({ range: '3M' });
   const [agendaKey, resetAgenda] = useState(0);
   const [tab, setTab] = useState<Tab>('Calendar'),
     [day, setDay] = useState(date());
@@ -1703,7 +1703,6 @@ function Home({
           </View>
         ) : (
           <>
-            {' '}
             <View style={css.card}>
               {label('Account · ' + status)}
               <T>
