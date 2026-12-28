@@ -2,7 +2,17 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Pressable, View, ScrollView, StyleSheet } from 'react-native';
 import Store from '@react-native-async-storage/async-storage';
 import Svg, { Path, Line, Circle } from 'react-native-svg';
-import { css, blue, heart, lime, muted, edge, white, T } from './Edition';
+import {
+  css,
+  blue,
+  heart,
+  lime,
+  muted,
+  edge,
+  violet,
+  white,
+  T,
+} from './Edition';
 import { Recording } from './calendar';
 import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import Chart from './Chart';
@@ -28,7 +38,6 @@ type Props = {
   np: number;
   online: boolean;
 };
-const violet = '#ceadff';
 const time = (s: number) =>
   Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 const duration = (s: number) =>

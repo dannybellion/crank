@@ -186,9 +186,7 @@ test('native signup only schedules setup for a fresh rider and keeps the SDK tok
   const fetchMock = globalThis.fetch as jest.Mock;
   fetchMock
     .mockResolvedValueOnce(response({ rider: 'fresh' }))
-    .mockResolvedValueOnce(
-      response({ rider: 'fresh', version: 0, rides: [], connected: false }),
-    );
+    .mockResolvedValueOnce(response({ rider: 'fresh', version: 0, rides: [] }));
   const next = await Account.fromClerk();
   expect(await Store.getItem(next.key('tour'))).toBe('ftp');
   expect(fetchMock).toHaveBeenLastCalledWith(
@@ -208,9 +206,7 @@ test('native signup only schedules setup for a fresh rider and keeps the SDK tok
   expect(nativeAuth.end).toHaveBeenCalled();
   fetchMock
     .mockResolvedValueOnce(response({ rider: 'fresh' }))
-    .mockResolvedValueOnce(
-      response({ rider: 'fresh', version: 0, rides: [], connected: false }),
-    );
+    .mockResolvedValueOnce(response({ rider: 'fresh', version: 0, rides: [] }));
   await Account.fromClerk();
   expect(await Store.getItem(next.key('tour'))).toBe('done');
 });
@@ -292,7 +288,7 @@ describe('standalone Android preview', () => {
       expect.objectContaining({ avg: 140, seconds: 2, status: 'Simulation' }),
     ]);
     expect(await local.request('ride/ride-42')).toEqual(ride);
-    await expect(local.request('intervals', {})).rejects.toThrow(
+    await expect(local.request('connections', {})).rejects.toThrow(
       'hosted account',
     );
     expect(fetch).not.toHaveBeenCalled();

@@ -18,11 +18,11 @@ Crank is a free indoor cycling app I built for my own training. Most evenings I 
 
 **On iPhone, iPad or Android** you can [try Crank in a browser](https://veloracycling.com/tools/crank) right now. Choose a workout, adjust the intensity and skip ahead. The browser demo uses simulated readings and doesn’t connect to a trainer.
 
-**Android** — [get the standalone preview](https://github.com/dannybellion/crank/releases/tag/v1.8.0-preview.1). Download `Crank-1.8.0-standalone.apk` to your phone and open it to install. No account needed. Later versions appear in the app with an **Update** button. It starts in simulation mode and includes three workouts. Training history stays on this device. Uninstalling or clearing app storage deletes it.
+**Android** — [get the standalone preview](https://github.com/dannybellion/crank/releases/tag/v1.9.0-preview.1). Download `Crank-1.9.0-standalone.apk` to your phone and open it to install. No account needed. Later versions appear in the app with an **Update** button. It starts in simulation mode and includes three workouts. Training history stays on this device. Uninstalling or clearing app storage deletes it.
 
 **iPhone and iPad** — the native app is experimental. There’s no public TestFlight link yet. Trainer control and background recording still need testing on Apple hardware. The floating player is Android-only.
 
-**Hosted accounts** — the standalone APK works independently of the server. To use cloud sync, Intervals.icu or an AI assistant, you need a separate build configured for your own server or an invitation from a host. See the [server and account guide](docs/rider-accounts.md).
+**Hosted accounts** — the standalone APK works independently of the server. To use cloud sync or an AI assistant, you need a separate build configured for your own server or an invitation from a host. See the [server and account guide](docs/rider-accounts.md).
 
 ## Your first ride
 
@@ -57,7 +57,7 @@ Add your host’s connector address (for example, `https://your-server.example/m
 
 Open a completed ride in **Calendar**. Tap the chart for individual readings or swipe to compare your best sustained power with the previous 90 days. Pull up the card at the bottom for all the numbers. If you wore a heart-rate strap, tap **Efficiency Factor** to see normalised power divided by average heart rate for each ride. **Aerobic decoupling** is how much of it you lost between the first and second half.
 
-In a hosted build, to send real rides to **Intervals.icu**, copy your API key from the developer section of [Intervals.icu settings](https://intervals.icu/settings) into Crank’s **Settings**. Connecting also queues previous real rides. You can retry a failed upload from its ride summary. Keep your key private.
+**History** shows how you’re progressing. The top chart has your fitness (a 42-day average of training load) with the efficiency of your steady endurance rides above it. Below is your power curve against the period before. Green is stronger and red is weaker. Drag back through the top chart to see the curve and rides from any date. It uses rides recorded in Crank. Fitness starts from zero and takes about six weeks to settle.
 
 ## Development
 

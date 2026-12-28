@@ -37,6 +37,7 @@ import {
   CalendarDays,
   Layers,
   Settings2,
+  TrendingUp,
   Play,
   Pause,
   Bluetooth,
@@ -55,6 +56,7 @@ import { installed, useUpdate } from './update';
 import RideAnalysis from './RideAnalysis';
 import { heart } from './Palette';
 import Library from './Library';
+import History, { HistoryView } from './History';
 import type { LibraryFilter } from './catalog';
 import Agenda, { MonthPicker } from './Agenda';
 import {
@@ -677,6 +679,13 @@ function Player({
   );
 }
 type Connection = { id: string; host: string; created: number };
+const tabs = [
+  ['Calendar', CalendarDays],
+  ['History', TrendingUp],
+  ['Library', Layers],
+  ['Settings', Settings2],
+] as const;
+type Tab = (typeof tabs)[number][0];
 function Home({
   account,
   login,
@@ -711,21 +720,20 @@ function Home({
   const { width } = useWindowDimensions(),
     wide = width > 700;
   const [library, browse] = useState<LibraryFilter>({ query: '' });
+  const [past, setPast] = useState<HistoryView>({ range: '3M', day: null });
   const [agendaKey, resetAgenda] = useState(0);
-  const [tab, setTab] = useState(0),
+  const [tab, setTab] = useState<Tab>('Calendar'),
     [day, setDay] = useState(date());
   const [plan, setPlan] = useState<Plan>(initial),
     [version, setVersion] = useState(0),
     [rides, setRides] = useState<any[]>([]),
-    [status, setStatus] = useState('Syncing'),
-    [connected, setConnected] = useState(false);
+    [status, setStatus] = useState('Syncing');
   const [chosen, choose] = useState<Workout>(),
     [session, pick] = useState<Session>(),
     [page, setPage] = useState(''),
     [live, setLive] = useState<any>(),
     [summary, show] = useState<any>();
   const [ftp, setFtp] = useState(''),
-    [key, setKey] = useState(''),
     [devices, setDevices] = useState<any[]>([]),
     [scanning, scan] = useState(false),
     [opts, setOpts] = useState<any>({
@@ -776,7 +784,6 @@ function Home({
     setPlan(data.plan);
     setVersion(data.version);
     setRides(data.rides);
-    setConnected(data.connected);
   }
   const refresh = useCallback(
     async function refresh() {
@@ -827,7 +834,7 @@ function Home({
     },
     [cacheKey, pendingPrefix, request],
   );
-  const home = useCallback((t: number) => {
+  const home = useCallback((t: Tab) => {
     setTab(t);
     choose(undefined);
     pick(undefined);
@@ -909,7 +916,7 @@ function Home({
             const key = recordingKey(ride);
             await Store.setItem(key, JSON.stringify(ride));
             if (key === pendingPrefix + ride.id) {
-              home(0);
+              home('Calendar');
               show(ride);
               setDay(date(new Date(ride.started)));
             }
@@ -997,7 +1004,7 @@ function Home({
         }
       }
       await refresh();
-      if (returnHome) home(0);
+      if (returnHome) home('Calendar');
     } catch (e) {
       notify(e);
     }
@@ -1065,9 +1072,10 @@ function Home({
       if (move) setMove(false);
       else if (page === 'devices' && chosen) setPage('detail');
       else if (page || summary) home(tab);
-      else if (tab === 1 && library.query) browse({ ...library, query: '' });
-      else if (tab === 1 && library.group) browse({ query: '' });
-      else if (tab !== 0) home(0);
+      else if (tab === 'Library' && library.query)
+        browse({ ...library, query: '' });
+      else if (tab === 'Library' && library.group) browse({ query: '' });
+      else if (tab !== 'Calendar') home('Calendar');
       else return false;
       return true;
     });
@@ -1348,15 +1356,13 @@ function Home({
         move={moveSetup}
         ftp={plan.ftp}
         save={async data => {
-          if ('ftp' in data) await request('ftp', { ftp: data.ftp, version });
-          else await request('intervals', data);
+          await request('ftp', { ftp: data.ftp, version });
           await refresh();
         }}
         scan={discover}
         scanning={scanning}
         devices={devices}
         opts={opts}
-        connected={connected}
         select={(role, d) =>
           options({
             [role]: d.id,
@@ -1372,6 +1378,15 @@ function Home({
     pick(s);
     setPage('detail');
   };
+  const openRide = async (r: any) => {
+    try {
+      const ride = r.samples ? r : await fetchRide(r.id);
+      setDay(date(new Date(r.started)));
+      show(ride);
+    } catch (e) {
+      notify(e);
+    }
+  };
   const back = () =>
     page === 'devices' && chosen ? setPage('detail') : home(tab);
   const header = page || summary;
@@ -1383,11 +1398,7 @@ function Home({
     const avg = (i: number) =>
       Math.round(rows.reduce((n, s) => n + s[i], 0) / rows.length);
     const { np, tss } = rideMetrics(rows, summary.ftp);
-    const unsent =
-      record &&
-      !summary.sim &&
-      (['Failed', 'On device'].includes(record.status) ||
-        (connected && !['Simulation', 'Synced'].includes(record.status)));
+    const unsent = !summary.sim && record?.status === 'On device';
     const top = (
       <>
         {detailsOpen && (
@@ -1404,7 +1415,6 @@ function Home({
               {[
                 summary.ftp + ' W FTP',
                 !summary.sim &&
-                  record?.status !== 'Failed' &&
                   record?.status !== 'On device' &&
                   (record?.status || 'Saved locally'),
                 status !== 'Synced' && status,
@@ -1415,32 +1425,9 @@ function Home({
           </View>
         )}
         {(summary.sim || unsent) && (
-          <View style={css.space}>
-            <T
-              c={record?.status === 'Failed' ? red : muted}
-              size={13}
-              style={{ flexShrink: 1 }}
-            >
-              {summary.sim
-                ? 'Simulation'
-                : record?.status === 'Failed'
-                ? 'Intervals.icu sync failed'
-                : record?.status === 'On device'
-                ? 'Saved on this device'
-                : 'Not on Intervals.icu yet'}
-            </T>
-            {connected && unsent && (
-              <Btn
-                small
-                title="Retry sync"
-                on={() =>
-                  request('retry', { id: summary.id })
-                    .then(refresh)
-                    .catch(notify)
-                }
-              />
-            )}
-          </View>
+          <T c={muted} size={13}>
+            {summary.sim ? 'Simulation' : 'Saved on this device'}
+          </T>
         )}
         <View
           style={{
@@ -1626,7 +1613,7 @@ function Home({
         </View>
       </>
     );
-  } else if (tab === 0)
+  } else if (tab === 'Calendar')
     body = (
       <Agenda
         key={agendaKey}
@@ -1647,18 +1634,21 @@ function Home({
           setDay(s.date);
           open(s.workout, s);
         }}
-        recording={async r => {
-          try {
-            const ride = r.samples ? r : await fetchRide(r.id);
-            setDay(date(new Date(r.started)));
-            show(ride);
-          } catch (e) {
-            notify(e);
-          }
-        }}
+        recording={openRide}
       />
     );
-  else if (tab === 1)
+  else if (tab === 'History')
+    body = (
+      <History
+        rides={rides}
+        fetchRide={fetchRide}
+        cacheKey={account.key('measured')}
+        open={openRide}
+        view={past}
+        setView={setPast}
+      />
+    );
+  else if (tab === 'Library')
     body = (
       <Library
         workouts={plan.workouts}
@@ -1708,8 +1698,7 @@ function Home({
             <T b>On this phone</T>
             <T>
               Workouts and rides are stored on this phone only. Uninstalling
-              Crank deletes them. Cloud sync and Intervals.icu are unavailable
-              in this preview.
+              Crank deletes them. Cloud sync is unavailable in this preview.
             </T>
           </View>
         ) : (
@@ -1774,41 +1763,6 @@ function Home({
                 </>
               )}
               {!account.legacy && <Btn title="Sign out" on={signOut} />}
-            </View>
-            <View style={css.card}>
-              {label(
-                'Intervals.icu · ' +
-                  (connected ? 'Connected' : 'Not connected'),
-              )}
-              <TextInput
-                secureTextEntry
-                style={css.input}
-                value={key}
-                autoCapitalize="none"
-                autoCorrect={false}
-                onChangeText={setKey}
-                placeholderTextColor={muted}
-                placeholder="Intervals.icu API key"
-              />
-              <Btn
-                title={
-                  connected && !key ? 'Disconnect' : 'Connect Intervals.icu'
-                }
-                on={async () => {
-                  try {
-                    if (!connected && !key) return;
-                    await request('intervals', { key });
-                    setKey('');
-                    await refresh();
-                  } catch (e) {
-                    notify(e);
-                  }
-                }}
-              />
-              <T c={muted}>
-                Connecting uploads saved indoor rides and future rides.
-                Simulations stay in Crank.
-              </T>
             </View>
           </>
         )}
@@ -1893,7 +1847,11 @@ function Home({
           ) : (
             <Logo />
           )}
-          <Pressable style={css.row} hitSlop={9} onPress={() => home(2)}>
+          <Pressable
+            style={css.row}
+            hitSlop={9}
+            onPress={() => home('Settings')}
+          >
             {!account.standalone && status === 'Synced' ? (
               <CloudCheck size={17} color={green} />
             ) : (
@@ -1907,7 +1865,7 @@ function Home({
           </Pressable>
         </View>
       )}
-      {updater.update && !header && tab !== 2 && (
+      {updater.update && !header && tab !== 'Settings' && (
         <View
           style={{
             ...css.space,
@@ -1928,11 +1886,11 @@ function Home({
           />
         </View>
       )}
-      {summary || (tab === 0 && !header) ? (
+      {summary || (tab === 'Calendar' && !header) ? (
         body
       ) : (
         <ScrollView
-          key={page || (tab === 1 ? library.group || 'library' : tab)}
+          key={page || (tab === 'Library' ? library.group || tab : tab)}
           keyboardShouldPersistTaps="handled"
           refreshControl={
             <RefreshControl
@@ -1948,7 +1906,7 @@ function Home({
             maxWidth:
               wide &&
               !header &&
-              tab === 1 &&
+              tab === 'Library' &&
               (library.group || library.query.trim())
                 ? 1300
                 : 680,
@@ -1972,22 +1930,22 @@ function Home({
           },
         ]}
       >
-        {[CalendarDays, Layers, Settings2].map((Icon, i) => (
+        {tabs.map(([name, Icon]) => (
           <Pressable
-            key={i}
+            key={name}
             onPress={() => {
-              if (i === 0 && tab === 0 && !header) {
+              if (name === 'Calendar' && tab === name && !header) {
                 setDay(date());
                 resetAgenda(n => n + 1);
               }
-              if (i === 1) browse({ query: '' });
-              home(i);
+              if (name === 'Library') browse({ query: '' });
+              home(name);
             }}
             accessibilityRole="tab"
-            accessibilityState={{ selected: tab === i }}
+            accessibilityState={{ selected: tab === name }}
             style={{ alignItems: 'center', gap: 5, flex: 1 }}
           >
-            {tab === i && (
+            {tab === name && (
               <View
                 style={{
                   position: 'absolute',
@@ -2000,12 +1958,12 @@ function Home({
               />
             )}
             <Icon
-              color={tab === i ? blue : muted}
+              color={tab === name ? blue : muted}
               size={20}
-              strokeWidth={tab === i ? 2 : 1.65}
+              strokeWidth={tab === name ? 2 : 1.65}
             />
-            <T b size={11.5} c={tab === i ? blue : muted}>
-              {['Calendar', 'Library', 'Settings'][i]}
+            <T b size={11.5} c={tab === name ? blue : muted}>
+              {name}
             </T>
           </Pressable>
         ))}
