@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo from Edition.tsx, centred on the 108dp canvas. Launchers show the middle 72dp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateX="31" android:translateY="37.5">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M44 3H20Q14 3 11 8L3 22Q-1 30 8 30H31L36 22H14L20 11H39Z M23 14H36L33 19H20Z" />
+    </group>
+</vector>

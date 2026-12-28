@@ -18,7 +18,7 @@ Crank is a free indoor cycling app I built for my own training. Most evenings I 
 
 **On iPhone, iPad or Android** you can [try Crank in a browser](https://veloracycling.com/tools/crank) right now. Choose a workout, adjust the intensity and skip ahead. The browser demo uses simulated readings and doesn’t connect to a trainer.
 
-**Android** — [get the standalone preview](https://github.com/dannybellion/crank/releases/tag/v1.10.0-preview.1). Download `Crank-1.10.0-standalone.apk` to your phone and open it to install. No account needed. Later versions appear in the app with an **Update** button. It starts in simulation mode and includes three workouts. Training history stays on this device. Uninstalling or clearing app storage deletes it.
+**Android** — [get the standalone preview](https://github.com/dannybellion/crank/releases/tag/v1.10.1-preview.1). Download `Crank-1.10.1-standalone.apk` to your phone and open it to install. No account needed. Later versions appear in the app with an **Update** button. It starts in simulation mode and includes three workouts. Training history stays on this device. Uninstalling or clearing app storage deletes it.
 
 **iPhone and iPad** — the native app is experimental. There’s no public TestFlight link yet. Trainer control and background recording still need testing on Apple hardware. The floating player is Android-only.
 
