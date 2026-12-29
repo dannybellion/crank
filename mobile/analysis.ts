@@ -130,26 +130,38 @@ export function bestCurve(curves: Curve[]): Curve {
   );
 }
 
-// Hard efforts are read at the heart rate and length each kind is usually
-// ridden at, so that sessions of different shapes can share one line.
-export const hardKinds = {
-  threshold: { hr: 160, seconds: 1200, least: 300 },
-  vo2: { hr: 170, seconds: 180, least: 150 },
-};
-export type HardKind = keyof typeof hardKinds;
-export type Hard = { score: number; watts: number; hr: number };
+// Effective power is what a ride says you'd hold at the usual heart rate for that
+// kind of riding, so that rides of different shapes can share one line.
+export const usualHR = { zone2: 135, threshold: 160, vo2: 170 };
+export type Kind = keyof typeof usualHR;
+export type Effective = { score: number; watts: number; hr: number };
 
-// Heart rate is still catching up with the power for this long.
-const settling = 120;
-// The critical power curve: power = CP + W' / time. Trained cyclists hold about
-// 60 seconds of critical power in reserve (W' / CP).
+// The shares of FTP a stretch has to average, and the shares that end it, which
+// are wider so that uneven power doesn't break it into pieces. Pausing or easing
+// off for up to `pause` seconds doesn't end it either. `least` is the shortest
+// that counts.
+const zone2Band = { from: 0.55, to: 0.75, below: 0.4, above: 0.9, pause: 120 };
+const hardBand = {
+  from: 0.9,
+  to: Infinity,
+  below: 0.75,
+  above: Infinity,
+  pause: 1,
+};
+const least = { zone2: 1200, threshold: 300, vo2: 150 };
+// Heart rate is still catching up with the power for this long. It settles more
+// slowly at an easy pace, often from cold.
+const settling = { zone2: 300, hard: 120 };
+// Hard efforts are also read at the length they're usually ridden for, using the
+// critical power curve: power = CP + W' / time. Trained cyclists hold about 60
+// seconds of critical power in reserve (W' / CP). Zone 2 doesn't draw on it.
+const usualLength = { threshold: 1200, vo2: 180 };
 const heldFor = (seconds: number) => 1 + 60 / seconds;
 
-// Stretches where the 30-second average reaches 90% of FTP. One only ends when
-// that drops below 75%, so uneven power doesn't break an effort into pieces.
-function hardEfforts(rows: number[][], ftp: number) {
-  const hard = ftp * 0.9;
-  const efforts: number[][][] = [];
+// Stretches where the 30-second average power is within a band.
+function stretches(rows: number[][], ftp: number, band: typeof zone2Band) {
+  const within = (w: number) => w >= ftp * band.from && w <= ftp * band.to;
+  const found: number[][][] = [];
   const collect = (from: number, to: number) => {
     let sum = 0,
       first = -1,
@@ -162,57 +174,76 @@ function hardEfforts(rows: number[][], ftp: number) {
       // The window is shorter at either end of the recording.
       const average =
         sum / (Math.min(to, i + 16) - Math.max(from, i - 14) || 1);
-      if (i < to && average >= hard) {
+      if (i < to && within(average)) {
         if (first < 0) first = i;
         last = i;
       }
-      if (first < 0 || (i < to && average >= ftp * 0.75)) continue;
+      if (
+        first < 0 ||
+        (i < to &&
+          average <= ftp * band.above &&
+          (average >= ftp * band.below || i - last <= band.pause))
+      )
+        continue;
       // The average blurs the ends, so find where the power itself changes.
       let start = Math.max(done, first - 15),
         end = Math.min(to, last + 16);
-      while (start < end && rows[start][1] < hard) start++;
-      while (end > start && rows[end - 1][1] < hard) end--;
-      if (end > start) efforts.push(rows.slice(start, end));
+      while (start < end && !within(rows[start][1])) start++;
+      while (end > start && !within(rows[end - 1][1])) end--;
+      if (end > start) found.push(rows.slice(start, end));
       done = Math.max(done, end);
       first = -1;
     }
   };
   let from = 0;
   for (let i = 1; i <= rows.length; i++)
-    if (i === rows.length || rows[i][0] - rows[i - 1][0] > 1) {
+    if (i === rows.length || rows[i][0] - rows[i - 1][0] > band.pause) {
       collect(from, i);
       from = i;
     }
-  return efforts;
+  return found;
 }
 
-// What a ride's threshold and VO2 efforts say about the power available at that
-// kind's usual heart rate. Up to 105% of FTP is threshold and above is VO2.
-export function hardPower(rows: number[][], ftp: number) {
-  const found: Record<HardKind, Hard | null> = { threshold: null, vo2: null };
+// What a ride's zone 2, threshold and VO2 riding each say about the power
+// available at that kind's usual heart rate. Only the time spent there counts.
+export function effectivePower(rows: number[][], ftp: number) {
   const totals = {
+    zone2: { seconds: 0, watts: 0, level: 0, beats: 0 },
     threshold: { seconds: 0, watts: 0, level: 0, beats: 0 },
     vo2: { seconds: 0, watts: 0, level: 0, beats: 0 },
   };
-  for (const effort of hardEfforts(rows, ftp)) {
-    const counted = effort.slice(settling);
-    const hr = averageHR(counted);
-    if (!hr) continue;
-    const watts = counted.reduce((n, r) => n + r[1], 0) / counted.length;
-    if (watts < ftp * 0.9) continue;
-    const kind = watts > ftp * 1.05 ? 'vo2' : 'threshold';
-    if (effort.length < hardKinds[kind].least) continue;
-    const total = totals[kind];
-    total.seconds += counted.length;
-    total.watts += watts * counted.length;
-    total.level +=
-      (watts * counted.length * heldFor(hardKinds[kind].seconds)) /
-      heldFor(effort.length);
-    total.beats += hr * counted.length;
-  }
-  for (const kind of ['threshold', 'vo2'] as const) {
+  for (const band of [zone2Band, hardBand])
+    for (const stretch of stretches(rows, ftp, band)) {
+      const counted = stretch.slice(
+        band === zone2Band ? settling.zone2 : settling.hard,
+      );
+      const hr = averageHR(counted);
+      if (!hr) continue;
+      const watts = counted.reduce((n, r) => n + r[1], 0) / counted.length;
+      if (watts < ftp * band.from || watts > ftp * band.to) continue;
+      // Up to 105% of FTP is threshold and above is VO2.
+      const kind =
+        band === zone2Band ? 'zone2' : watts > ftp * 1.05 ? 'vo2' : 'threshold';
+      if (stretch.length < least[kind]) continue;
+      const total = totals[kind];
+      total.seconds += counted.length;
+      total.watts += watts * counted.length;
+      total.level +=
+        watts *
+        counted.length *
+        (kind === 'zone2'
+          ? 1
+          : heldFor(usualLength[kind]) / heldFor(stretch.length));
+      total.beats += hr * counted.length;
+    }
+  const found: Record<Kind, Effective | null> = {
+    zone2: null,
+    threshold: null,
+    vo2: null,
+  };
+  for (const kind of ['zone2', 'threshold', 'vo2'] as const) {
     const { seconds, watts, level, beats } = totals[kind];
-    const usual = hardKinds[kind].hr,
+    const usual = usualHR[kind],
       hr = beats / seconds;
     // Too far from the usual heart rate, the adjustment would be a guess.
     if (!seconds || Math.abs(hr - usual) > 15) continue;
