@@ -34,7 +34,7 @@ npx wrangler secret put WAHOO_CLIENT_SECRET --config wrangler.local.jsonc
 npx wrangler secret put WAHOO_WEBHOOK_TOKEN --config wrangler.local.jsonc
 ```
 
-Riders then see **Wahoo** in Settings. Connecting brings in cycling workouts from the past year, and new ones arrive as they finish. Crank keeps power, cadence, heart rate and laps, but not positions. Until those secrets are set, the app doesn't show the option.
+Riders then see **Wahoo** in Settings. Connecting brings in cycling workouts from the past year, and new ones arrive as they finish. Crank keeps power, cadence, heart rate and laps, but not positions. Rides use the rider’s FTP in Crank, not the one on the bike computer. Until those secrets are set, the app doesn't show the option.
 
 For an open service, setting `OPEN_REGISTRATION` to the string `true` lets any identity accepted by the provider create a new rider. Before doing so, set usage limits, rate limits on registration, login and uploads, backup and retention policies, a privacy notice and a way for riders to request an export or deletion. Keep private beta registration closed during migration.
 
