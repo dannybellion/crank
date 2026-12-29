@@ -28,7 +28,6 @@ type Workout = {
 export type Imported = {
   started: number;
   elapsed: number;
-  ftp?: number;
   samples: number[][];
 };
 // Reads a ride into Crank's one-second rows. Positions are never kept.
@@ -67,13 +66,9 @@ export function decode(file: ArrayBuffer): Imported | null {
     ]);
     if (samples.length > 86400) return null;
   }
-  const ftp =
-    messages.sessionMesgs[0].thresholdPower ||
-    messages.zonesTargetMesgs?.[0]?.functionalThresholdPower;
   return {
     started,
     elapsed: samples.at(-1)![0] + 1,
-    ftp: ftp || undefined,
     samples,
   };
 }
@@ -123,7 +118,8 @@ async function save(e: Account, w: Workout, url: string) {
     id,
     name: (w.name || "Ride").slice(0, 120),
     started,
-    ftp: ride.ftp ?? (await read(e.DB, e.rider)).plan.ftp,
+    // Not the one in the file. Bike computers often hold an old or default FTP.
+    ftp: (await read(e.DB, e.rider)).plan.ftp,
     sim: false,
     source: "wahoo",
   };

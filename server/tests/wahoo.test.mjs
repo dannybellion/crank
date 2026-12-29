@@ -62,7 +62,6 @@ test("a ride file becomes one-second rows without positions", () => {
   assert.deepEqual(ride, {
     started: now,
     elapsed: 126,
-    ftp: 262,
     samples: [
       [0, 100, 80, 120, 0, 0],
       [1, 110, 81, 121, 0, 0],
@@ -77,7 +76,6 @@ test("a ride file becomes one-second rows without positions", () => {
   assert.equal(decode(new TextEncoder().encode("not a ride").buffer), null);
   const unmeasured = decode(buffer(fit(now, [[0, null, 80, 120]])));
   assert.deepEqual(unmeasured.samples, [[0, 0, 80, 120, 0, 0]]);
-  assert.equal(unmeasured.ftp, undefined);
 });
 
 test("connect, fetch older rides, receive new ones, skip copies and disconnect", async (t) => {
@@ -266,9 +264,10 @@ test("connect, fetch older rides, receive new ones, skip copies and disconnect",
       rides[0].avg,
       rides[0].source,
     ],
-    ["wahoo-50", 250, 1500, 180, "wahoo"]
+    // The file says 250 W, but bike computers are often out of date.
+    ["wahoo-50", plan.ftp, 1500, 180, "wahoo"]
   );
-  assert.equal(rides[1].ftp, plan.ftp);
+  assert.notEqual(plan.ftp, 250);
   const saved = await (await app("ride/wahoo-50")).json();
   assert.equal(saved.samples.length, 1500);
   assert.equal(saved.samples[0].length, 6);
