@@ -2,7 +2,7 @@ import {
   powerCurve,
   bestCurve,
   decoupling,
-  hardPower,
+  effectivePower,
   rideEfficiency,
   previousRides,
   rideSignals,
@@ -120,11 +120,12 @@ const session = (
     ride(minutes * 60, watts, hr);
     ride(240, 130, 130);
   }
-  return hardPower(rows, ftp);
+  return effectivePower(rows, ftp);
 };
 it('reads threshold and VO2 power at one heart rate', () => {
   // 3 minutes at 170 bpm is the measure, so it stays as ridden.
   expect(session(5, 3, 300, 170)).toEqual({
+    zone2: null,
     threshold: null,
     vo2: { score: expect.closeTo(300), watts: 300, hr: 170 },
   });
@@ -141,7 +142,7 @@ it('gives credit for holding the same power for longer', () => {
   expect(Math.abs(long / short - 1)).toBeLessThan(0.05);
 });
 it('sorts efforts by power and leaves out short, easy and odd ones', () => {
-  const none = { threshold: null, vo2: null };
+  const none = { zone2: null, threshold: null, vo2: null };
   expect(session(6, 1, 350, 170)).toEqual(none);
   expect(session(3, 4, 260, 160)).toEqual(none);
   expect(session(2, 20, 220, 150)).toEqual(none);
@@ -157,12 +158,12 @@ it('ignores the first 2 minutes and finds noisy efforts to the second', () => {
     const watts = on ? (i < 520 ? 400 : 290 + wobble) : 120;
     return [i, watts, 90, on ? (i < 520 ? 130 : 170) : 120];
   });
-  const { vo2 } = hardPower(rows, 270);
+  const { vo2 } = effectivePower(rows, 270);
   expect(vo2).toMatchObject({ watts: 290, hr: 170 });
   expect(vo2!.score).toBeCloseTo((290 * (1 + 60 / 180)) / (1 + 60 / 290));
   // A pause in the middle leaves two efforts that are both too short.
   const paused = rows.map(([t, ...r]) => [t >= 545 ? t + 60 : t, ...r]);
-  expect(hardPower(paused, 270).vo2).toBeNull();
+  expect(effectivePower(paused, 270).vo2).toBeNull();
 });
 it('keeps an uneven effort just above 90% of FTP in one piece', () => {
   // A minute above and a minute below the line, averaging 250 W.
@@ -171,10 +172,67 @@ it('keeps an uneven effort just above 90% of FTP in one piece', () => {
     const watts = Math.floor(i / 60) % 2 ? 225 : 275;
     return [i, on ? watts : 120, 90, on ? 160 : 120];
   });
-  const { threshold } = hardPower(rows, 270);
+  const { threshold } = effectivePower(rows, 270);
   // 20 minutes at 160 bpm is the measure, give or take finding the ends.
   expect(Math.abs(threshold!.score - 250)).toBeLessThan(1.5);
   // The same unevenness around 80% isn't a threshold effort.
   const easier = rows.map(([t, w, ...r]) => [t, w * 0.88, ...r]);
-  expect(hardPower(easier, 270).threshold).toBeNull();
+  expect(effectivePower(easier, 270).threshold).toBeNull();
+});
+
+describe('zone 2 power at 135 bpm', () => {
+  // Parts of a ride as [minutes, watts, bpm], with an FTP of 270.
+  const zone2 = (...parts: number[][]) => {
+    const rows = parts.flatMap(([minutes, watts, hr]) =>
+      Array.from({ length: minutes * 60 }, () => [0, watts, 90, hr]),
+    );
+    return effectivePower(
+      rows.map(([, ...r], i) => [i, ...r]),
+      270,
+    ).zone2;
+  };
+  it('leaves out the first 5 minutes and everything outside zone 2', () => {
+    const steady = { score: expect.closeTo(180), watts: 180, hr: 135 };
+    expect(zone2([5, 180, 100], [40, 180, 135])).toEqual(steady);
+    // An easy start and finish, or intervals afterwards, change nothing.
+    expect(
+      zone2([5, 120, 100], [5, 180, 110], [30, 180, 135], [10, 100, 120]),
+    ).toEqual(steady);
+    expect(
+      zone2(
+        [5, 180, 110],
+        [30, 180, 135],
+        [3, 300, 170],
+        [4, 160, 155],
+        [3, 300, 172],
+        [4, 160, 158],
+      ),
+    ).toEqual(steady);
+  });
+  it('rewards the same power at a lower heart rate', () => {
+    expect(zone2([40, 180, 130])!.score).toBeCloseTo((180 * 75) / 70);
+  });
+  it('needs 20 minutes in one go, at zone 2 power, with a strap', () => {
+    expect(zone2([19, 180, 135])).toBeNull();
+    expect(zone2([40, 220, 145])).toBeNull();
+    expect(zone2([40, 130, 115])).toBeNull();
+    expect(zone2([40, 180, 0])).toBeNull();
+  });
+  it('carries on through a short pause but not a long one', () => {
+    const paused = (seconds: number) =>
+      effectivePower(
+        Array.from({ length: 1800 }, (_, i) => [
+          i < 900 ? i : i + seconds,
+          180,
+          90,
+          135,
+        ]),
+        270,
+      ).zone2;
+    expect(paused(60)!.watts).toBe(180);
+    expect(paused(600)).toBeNull();
+    // The same goes for not pedalling.
+    expect(zone2([15, 180, 135], [1, 0, 135], [15, 180, 135])).not.toBeNull();
+    expect(zone2([15, 180, 135], [5, 0, 135], [15, 180, 135])).toBeNull();
+  });
 });

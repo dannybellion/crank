@@ -17,4 +17,5 @@ export const heart = '#ff887e',
   violet = '#ceadff',
   fitness = '#6f9df0',
   threshold = '#c98a1f',
-  vo2 = '#d95592';
+  vo2 = '#d95592',
+  zone2 = '#1d9fc4';

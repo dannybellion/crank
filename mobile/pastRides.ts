@@ -1,7 +1,9 @@
 import {
   Curve,
   durations,
-  hardPower,
+  Effective,
+  effectivePower,
+  Kind,
   powerCurve,
   rideEfficiency,
 } from './analysis';
@@ -20,7 +22,7 @@ export type PastRide = {
   hr?: number | null;
   curve: Curve;
   shape?: number[];
-  hard?: ReturnType<typeof hardPower>;
+  effective?: Record<Kind, Effective | null>;
   recording: Recording;
 };
 export const spans = durations.filter(d => d <= 3600);
@@ -42,7 +44,7 @@ export function measure(rows: number[][], ftp: number) {
       : null,
     avg,
     ef: rideEfficiency(rows),
-    hard: hardPower(rows, ftp),
+    effective: effectivePower(rows, ftp),
     curve: powerCurve(rows).slice(0, spans.length),
     shape: watts.filter((_, i) => i % step === 0),
   };
@@ -115,7 +117,7 @@ export function axis(values: number[], from: number, to: number, least = 0) {
   const low = Math.min(...values),
     high = Math.max(...values);
   let marks: number[] = [];
-  for (const step of [5, 10, 20, 25, 50, 100, 200]) {
+  for (const step of [5, 10, 20, 25, 50, 75, 100, 200]) {
     const first = Math.max(least, Math.floor(low / step - from * 4) * step);
     marks = [0, 1, 2, 3, 4].map(i => first + i * step);
     if (high <= first + to * 4 * step) break;

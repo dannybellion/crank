@@ -26,9 +26,10 @@ import {
   violet,
   vo2,
   white,
+  zone2,
 } from './Edition';
 import { add, date, duration, parse, Recording } from './calendar';
-import { HardKind, hardKinds } from './analysis';
+import { Kind, usualHR } from './analysis';
 import { ChevronRight } from 'lucide-react-native';
 import {
   axis,
@@ -51,12 +52,12 @@ const ranges = {
 };
 type Range = keyof typeof ranges;
 // Kept by the app so that opening a ride and coming back doesn't lose the place.
-// At most one thing is picked: a ride on the top chart, a ride's hard efforts, or
-// a duration on the power curve.
+// At most one thing is picked: a ride on the top chart, a ride's effective power
+// or a duration on the power curve.
 export type HistoryView = {
   range: Range;
   ride?: string;
-  hard?: { ride: string; kind: HardKind };
+  effective?: { ride: string; kind: Kind };
   span?: number;
 };
 type Props = {
@@ -93,7 +94,7 @@ function useMeasured({
           !r.sim &&
           r.status !== 'Simulation' &&
           // Earlier versions didn't keep every figure.
-          !saved.get(r.id)?.hard,
+          !saved.get(r.id)?.effective,
       );
       let failures = 0;
       for (const [i, r] of missing.entries()) {
@@ -182,12 +183,15 @@ function Callout({
   x,
   width,
   open,
+  top,
 }: {
   ride: PastRide;
   stats: [name: string, value: string, color?: string][];
   x: number;
   width: number;
   open: Props['open'];
+  // Set where there's little room above, so that it can't be cut off.
+  top?: number;
 }) {
   const size = Math.min(width, 304);
   return (
@@ -197,12 +201,12 @@ function Callout({
       onPress={() => open(ride.recording)}
       style={({ pressed }) => ({
         position: 'absolute',
-        bottom: 0,
+        ...(top == null ? { bottom: 0 } : { top }),
         left: Math.max(0, Math.min(width - size, x - size / 2)),
         width: size,
-        gap: 7,
+        gap: 4,
         paddingHorizontal: 14,
-        paddingVertical: 10,
+        paddingVertical: 8,
         borderRadius: 14,
         borderWidth: 1,
         borderColor: '#3a424e',
@@ -330,7 +334,8 @@ function scales({ days, fitness, steady, width }: TimelineProps) {
     ? axis(
         steady.map(r => r.ef! * 100),
         0.52,
-        0.97,
+        // The callout reaches a little way into the top.
+        0.92,
         // Making room for fitness can take the marks below zero. Those go unnamed.
         -Infinity,
       )
@@ -419,35 +424,38 @@ const Timeline = React.memo(function Timeline(props: TimelineProps) {
   );
 });
 
-const hardHeight = 190;
-const kinds: { kind: HardKind; name: string; color: string }[] = [
-  { kind: 'vo2', name: 'VO2', color: vo2 },
+const effectiveHeight = 240;
+const kinds: { kind: Kind; name: string; color: string }[] = [
+  { kind: 'zone2', name: 'Zone 2', color: zone2 },
   { kind: 'threshold', name: 'Threshold', color: threshold },
+  { kind: 'vo2', name: 'VO2', color: vo2 },
 ];
-type HardProps = {
+type EffectiveProps = {
   days: string[];
   rides: PastRide[];
-  trends: Record<HardKind, Map<string, number>>;
+  trends: Record<Kind, Map<string, number>>;
   width: number;
 };
-function hardScales({ days, rides, width }: HardProps) {
+function effectiveScales({ days, rides, width }: EffectiveProps) {
   const marks = axis(
-    rides.flatMap(r => kinds.flatMap(k => r.hard?.[k.kind]?.score ?? [])),
+    rides.flatMap(r => kinds.flatMap(k => r.effective?.[k.kind]?.score ?? [])),
     0.06,
     0.94,
   );
   const y = (w: number) =>
-    hardHeight -
+    effectiveHeight -
     1 -
-    ((w - marks[0]) / (marks[4] - marks[0])) * (hardHeight - 11);
+    ((w - marks[0]) / (marks[4] - marks[0])) * (effectiveHeight - 11);
   return { at: across(days, width), y, marks };
 }
-const HardEfforts = React.memo(function HardEfforts(props: HardProps) {
+const EffectivePower = React.memo(function EffectivePower(
+  props: EffectiveProps,
+) {
   const { days, rides, trends, width } = props;
-  const { at, y, marks } = hardScales(props);
+  const { at, y, marks } = effectiveScales(props);
   return (
     <>
-      <Svg width={width} height={hardHeight}>
+      <Svg width={width} height={effectiveHeight}>
         {marks.map(w => (
           <Line
             key={w}
@@ -476,13 +484,13 @@ const HardEfforts = React.memo(function HardEfforts(props: HardProps) {
                 />
               )}
               {rides.map(r => {
-                const hard = r.hard?.[kind];
+                const point = r.effective?.[kind];
                 return (
-                  hard && (
+                  point && (
                     <Circle
                       key={r.id}
                       cx={at(r.day)}
-                      cy={y(hard.score)}
+                      cy={y(point.score)}
                       r={dot(days)}
                       fill={color}
                     />
@@ -715,9 +723,10 @@ export default function History(props: Props) {
       days,
       fitness: fitnessByDay(days, rides),
       trend: lastFive(rides, r => r.ef),
-      hard: {
-        threshold: lastFive(rides, r => r.hard?.threshold?.score),
-        vo2: lastFive(rides, r => r.hard?.vo2?.score),
+      effective: {
+        zone2: lastFive(rides, r => r.effective?.zone2?.score),
+        threshold: lastFive(rides, r => r.effective?.threshold?.score),
+        vo2: lastFive(rides, r => r.effective?.vo2?.score),
       },
     };
   }, [today, first, rides]);
@@ -743,8 +752,8 @@ export default function History(props: Props) {
   const efforts = useMemo(
     () => ({
       days: shown.days,
-      rides: shown.rides.filter(r => r.hard?.threshold || r.hard?.vo2),
-      trends: all.hard,
+      rides: shown.rides.filter(r => kinds.some(k => r.effective?.[k.kind])),
+      trends: all.effective,
       width,
     }),
     [all, shown, width],
@@ -785,18 +794,18 @@ export default function History(props: Props) {
     const i = ride ? shown.rides.indexOf(ride) + n : shown.rides.length - 1;
     if (shown.rides[i]) pick({ ride: shown.rides[i].id });
   };
-  const hard = hardScales(efforts);
+  const scale = effectiveScales(efforts);
   const dots = efforts.rides.flatMap(r =>
     kinds.flatMap(k => {
-      const figures = r.hard![k.kind];
+      const figures = r.effective![k.kind];
       return figures
         ? [
             {
               ...k,
               ...figures,
               ride: r,
-              x: hard.at(r.day),
-              y: hard.y(figures.score),
+              x: scale.at(r.day),
+              y: scale.y(figures.score),
             },
           ]
         : [];
@@ -806,11 +815,11 @@ export default function History(props: Props) {
     dots.filter(d => d.kind === k.kind).slice(-1),
   );
   const pickedDot = dots.find(
-    d => d.ride.id === view.hard?.ride && d.kind === view.hard.kind,
+    d => d.ride.id === view.effective?.ride && d.kind === view.effective.kind,
   );
   const pickDot = (d: (typeof dots)[number]) =>
-    pick({ hard: { ride: d.ride.id, kind: d.kind } });
-  const pickHard = ({ x, y, dragging }: Parameters<ScrubPick>[0]) => {
+    pick({ effective: { ride: d.ride.id, kind: d.kind } });
+  const pickEffective = ({ x, y, dragging }: Parameters<ScrubPick>[0]) => {
     // Mostly the day. The height tells apart two dots close together.
     const gap = (d: (typeof dots)[number]) =>
       Math.abs(d.x - x) + Math.abs(d.y - y) / 4;
@@ -830,53 +839,14 @@ export default function History(props: Props) {
   const effort = view.span != null ? now[view.span] : null,
     past = view.span != null ? before[view.span] : null;
   const gain = effort && past ? effort.watts - past.watts : 0;
-  const title = (
-    <View style={css.space}>
-      <T size={29} b>
-        History
-      </T>
-      <View
-        style={{
-          flexDirection: 'row',
-          backgroundColor: panel,
-          borderRadius: 11,
-          padding: 3,
-        }}
-      >
-        {(Object.keys(ranges) as Range[]).map(r => (
-          <Pressable
-            key={r}
-            accessibilityRole="button"
-            accessibilityLabel={'Last ' + ranges[r].name}
-            accessibilityState={{ selected: r === range }}
-            hitSlop={{ top: 6, bottom: 6 }}
-            onPress={() => setView({ range: r })}
-            style={{
-              paddingHorizontal: 12,
-              paddingVertical: 7,
-              borderRadius: 9,
-              backgroundColor: r === range ? edge : undefined,
-            }}
-          >
-            <T b size={13} c={r === range ? white : muted}>
-              {r}
-            </T>
-          </Pressable>
-        ))}
-      </View>
-    </View>
-  );
   const missing = rides.filter(r => !measured.has(r.id)).length;
   if (!rides.length || (loading && !measured.size))
     return (
-      <>
-        {title}
-        <T c={muted}>
-          {rides.length
-            ? 'Loading your rides…'
-            : 'Your fitness and power will build up here as you ride.'}
-        </T>
-      </>
+      <T c={muted}>
+        {rides.length
+          ? 'Loading your rides…'
+          : 'Your fitness and power will build up here as you ride.'}
+      </T>
     );
   return (
     // Tapping anywhere else puts the charts back as they were.
@@ -885,39 +855,51 @@ export default function History(props: Props) {
       onPress={() => pick()}
       style={{ gap: 16, marginHorizontal: -20, paddingHorizontal: 20 }}
     >
-      {title}
       <View
         style={{ gap: 10 }}
         onLayout={e => setWidth(Math.floor(e.nativeEvent.layout.width))}
       >
-        <View style={{ flexDirection: 'row', gap: 36 }}>
-          <View>
+        <View style={{ ...css.space, zIndex: 1 }}>
+          <View style={{ ...css.row, gap: 14 }}>
             <Key color={fitnessBlue} name="Fitness" />
-            <T display strong size={54}>
-              {Math.round(fitness[fitness.length - 1])}
-            </T>
+            {steady.length > 0 && <Key color={violet} name="Efficiency" />}
           </View>
-          {steady.length > 0 && (
-            <View>
-              <Key color={violet} name="Efficiency" />
-              <View
-                style={{ flexDirection: 'row', alignItems: 'baseline', gap: 5 }}
+          <View
+            style={{
+              flexDirection: 'row',
+              backgroundColor: panel,
+              borderRadius: 11,
+              padding: 3,
+            }}
+          >
+            {(Object.keys(ranges) as Range[]).map(r => (
+              <Pressable
+                key={r}
+                accessibilityRole="button"
+                accessibilityLabel={'Last ' + ranges[r].name}
+                accessibilityState={{ selected: r === range }}
+                hitSlop={{ top: 6, bottom: 6 }}
+                onPress={() => setView({ range: r })}
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 9,
+                  backgroundColor: r === range ? edge : undefined,
+                }}
               >
-                <T display strong size={54}>
-                  {steady[steady.length - 1].ef!.toFixed(2)}
+                <T b size={13} c={r === range ? white : muted}>
+                  {r}
                 </T>
-                <T size={13} c={muted}>
-                  W/bpm
-                </T>
-              </View>
-            </View>
-          )}
+              </Pressable>
+            ))}
+          </View>
           {ride && (
             <Callout
               ride={ride}
               x={at(ride.day)}
               width={width}
               open={open}
+              top={-8}
               stats={[
                 ['Normalised', ride.np == null ? '—' : ride.np + ' W'],
                 ['Heart rate', ride.hr ? ride.hr + ' bpm' : '—'],
@@ -983,26 +965,18 @@ export default function History(props: Props) {
         <View style={{ gap: 10, marginTop: 12 }}>
           <View style={{ gap: 8 }}>
             <T b size={17}>
-              Hard efforts
+              Effective power
             </T>
-            <View style={{ flexDirection: 'row', gap: 36 }}>
+            <View style={{ flexDirection: 'row', gap: 12 }}>
               {latest.map(d => (
-                <View key={d.kind}>
+                <View key={d.kind} style={{ width: (width - 24) / 3 }}>
                   <Key color={d.color} name={d.name} />
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'baseline',
-                      gap: 5,
-                    }}
-                  >
-                    <T display strong size={36}>
-                      {Math.round(d.score)}
-                    </T>
-                    <T size={13} c={muted}>
-                      {`W at ${hardKinds[d.kind].hr} bpm`}
-                    </T>
-                  </View>
+                  <T display strong size={36}>
+                    {Math.round(d.score) + ' W'}
+                  </T>
+                  <T size={12} c={muted}>
+                    {`at ${usualHR[d.kind]} bpm`}
+                  </T>
                 </View>
               ))}
             </View>
@@ -1014,7 +988,7 @@ export default function History(props: Props) {
                 open={open}
                 stats={[
                   [
-                    `${pickedDot.name} at ${hardKinds[pickedDot.kind].hr}`,
+                    `${pickedDot.name} at ${usualHR[pickedDot.kind]}`,
                     Math.round(pickedDot.score) + ' W',
                   ],
                   ['Ridden', pickedDot.watts + ' W'],
@@ -1024,28 +998,28 @@ export default function History(props: Props) {
             )}
           </View>
           <Scrub
-            label="Threshold and VO2 power over time"
+            label="Zone 2, threshold and VO2 power over time"
             value={(pickedDot ? [pickedDot] : latest)
               .map(d => `${d.name} ${Math.round(d.score)} watts`)
               .join(', ')}
-            onPick={pickHard}
+            onPick={pickEffective}
             onStep={n => {
               const next =
                 dots[pickedDot ? dots.indexOf(pickedDot) + n : dots.length - 1];
               if (next) pickDot(next);
             }}
           >
-            <HardEfforts {...efforts} />
+            <EffectivePower {...efforts} />
             <Svg
               width={width}
-              height={hardHeight}
+              height={effectiveHeight}
               style={{ position: 'absolute' }}
             >
               {pickedDot && (
                 <Line
                   x1={pickedDot.x}
                   x2={pickedDot.x}
-                  y2={hardHeight}
+                  y2={effectiveHeight}
                   stroke={white}
                   strokeOpacity={0.6}
                   strokeDasharray="3 4"
